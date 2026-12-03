@@ -35,6 +35,7 @@ modules =
     app.domain.qualifications
     app.domain.role_assignments
     app.domain.search
+    app.domain.shifts
     app.domain.spotify
     app.domain.volunteer_applications
     app.domain.volunteers

@@ -48,6 +48,20 @@ from app.domain.mobile_card.tables import (
 )
 from app.domain.qualifications.tables import volunteer_qualifications
 from app.domain.role_assignments.tables import assignment_roles, role_assignments
+from app.domain.shifts.tables import (
+    shift_closed_periods,
+    shift_group_settings,
+    shift_placements,
+    shift_places,
+    shift_template_places,
+    shift_templates,
+    shift_venues,
+    shift_volunteer_weeks,
+    shift_weekday_wishes,
+    shift_weeks,
+    shift_wishes,
+    shifts,
+)
 from app.domain.spotify.tables import integration_tokens
 from app.domain.volunteer_applications.tables import (
     domain_events,
@@ -93,6 +107,18 @@ __all__ = [
     "public_metadata",
     "rate_limits",
     "role_assignments",
+    "shift_closed_periods",
+    "shift_group_settings",
+    "shift_placements",
+    "shift_places",
+    "shift_template_places",
+    "shift_templates",
+    "shift_venues",
+    "shift_volunteer_weeks",
+    "shift_weekday_wishes",
+    "shift_weeks",
+    "shift_wishes",
+    "shifts",
     "storage_metadata",
     "storage_objects",
     "user_accounts",
