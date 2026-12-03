@@ -76,9 +76,12 @@ def solve_placements(
 ) -> list[tuple[int, int]]:
     """Suggested (place id, volunteer id) pairs.
 
-    ``allowed`` holds the (place id, volunteer id) pairs the rules allow. ``wishes`` maps
-    (shift id, volunteer id) to the volunteer's answer; a pair with no answer, or ``cannot``
-    (left out by the caller), gets no edge. The result is sorted by place id.
+    The engine trusts its input and checks no rule itself. The caller must therefore leave out
+    of ``allowed`` every pair the rules would refuse, and every pair that would get a red
+    warning (severity problem), such as another shift the same day in another group or a week
+    off. ``wishes`` maps (shift id, volunteer id) to the volunteer's answer; a pair with no
+    answer, or ``cannot`` (left out by the caller), gets no edge. Within this run, at most one
+    place a day per volunteer is guaranteed here. The result is sorted by place id.
     """
     graph = nx.DiGraph()
     source, sink = "source", "sink"
