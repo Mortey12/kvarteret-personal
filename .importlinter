@@ -32,6 +32,7 @@ modules =
     app.domain.event_interest
     app.domain.groups
     app.domain.mobile_card
+    app.domain.qualifications
     app.domain.role_assignments
     app.domain.search
     app.domain.spotify

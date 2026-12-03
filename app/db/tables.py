@@ -46,6 +46,7 @@ from app.domain.mobile_card.tables import (
     mobile_card_refresh_tokens,
     mobile_card_trial_access_codes,
 )
+from app.domain.qualifications.tables import volunteer_qualifications
 from app.domain.role_assignments.tables import assignment_roles, role_assignments
 from app.domain.spotify.tables import integration_tokens
 from app.domain.volunteer_applications.tables import (
@@ -100,6 +101,7 @@ __all__ = [
     "volunteer_application_submissions",
     "volunteer_prospect_idempotency_keys",
     "volunteer_prospect_submissions",
+    "volunteer_qualifications",
     "volunteer_cards",
     "volunteer_next_of_kin",
     "volunteer_photos",
