@@ -14,7 +14,7 @@ from sqlalchemy import and_, case, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.repository import SqlAlchemyRepository
-from app.domain.admin_accounts.tables import group_admin_memberships
+from app.domain.admin_accounts.tables import group_admin_memberships, user_accounts
 from app.domain.courses.tables import course_completions, courses, group_course_requirements
 from app.domain.groups.tables import groups
 from app.domain.qualifications.tables import volunteer_qualifications
@@ -33,6 +33,7 @@ from app.domain.shifts.tables import (
     shift_wishes,
     shifts,
 )
+from app.domain.volunteer_applications.tables import volunteer_application_invites
 from app.domain.volunteers.tables import volunteer_records
 
 Row = dict[str, Any]
@@ -152,6 +153,13 @@ class ShiftsRepository(SqlAlchemyRepository):
             .distinct()
         )
 
+    async def volunteer_of_account(self, auth_user_id: UUID) -> int | None:
+        """The volunteer profile linked to a leader's account, if any."""
+        stmt = select(user_accounts.c.volunteer_id).where(
+            user_accounts.c.auth_user_id == auth_user_id
+        )
+        return await self.fetch_scalar(stmt)
+
     async def member_group_ids(self, volunteer_id: int, semester: int) -> set[int]:
         stmt = select(role_assignments.c.group_id).where(
             role_assignments.c.volunteer_id == volunteer_id,
@@ -189,9 +197,33 @@ class ShiftsRepository(SqlAlchemyRepository):
             )
         )
 
+    async def trials(self, volunteer_ids: set[int]) -> list[Row]:
+        """Applications on trial for these volunteers, with the group of the trial verv. Read
+        only: the applications module owns them, and a trial that is decided is gone from here."""
+        if not volunteer_ids:
+            return []
+        invites = volunteer_application_invites
+        stmt = (
+            select(
+                invites.c.promoted_volunteer_id.label("volunteer_id"),
+                role_assignments.c.group_id,
+                invites.c.trial_started_at,
+                invites.c.trial_ends_at,
+            )
+            .select_from(
+                invites.join(role_assignments, role_assignments.c.id == invites.c.trial_assignment_id)
+            )
+            .where(
+                invites.c.status == "trial",
+                invites.c.promoted_volunteer_id.in_(volunteer_ids),
+                invites.c.trial_ends_at.is_not(None),
+            )
+        )
+        return await self.fetch_all_mappings(stmt)
+
     async def required_courses(self, group_ids: set[int]) -> list[Row]:
         stmt = (
-            select(courses.c.id)
+            select(courses.c.id, courses.c.name)
             .join(group_course_requirements, group_course_requirements.c.course_id == courses.c.id)
             .where(group_course_requirements.c.group_id.in_(group_ids))
             .distinct()

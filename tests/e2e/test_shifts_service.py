@@ -207,7 +207,10 @@ async def test_volunteers_take_places_only_in_published_weeks_and_their_wish_bec
         await service.place_volunteer(places["skjenker1"], KARI, kari)
     await service.publish_week(STJERNESALEN, WEEK, ADMIN)
     free = await service.list_free_places(KARI, WEEK, FRIDAY, kari)
-    assert len(free) == 3
+    # One row per place kind: the skiftleder place and the two skjenker places.
+    assert sorted((row.place_kind.value, row.free) for row in free) == [
+        ("skiftleder", 1), ("skjenker", 2)
+    ]
     await service.place_volunteer(places["skjenker1"], KARI, kari)
 
     pool = await service.get_pool(STJERNESALEN, WEEK, ADMIN)

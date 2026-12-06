@@ -20,6 +20,7 @@ from app.domain.event_interest.service import EventInterestService
 from app.domain.feedback.service import FeedbackService
 from app.domain.courses.service import CoursesService
 from app.domain.groups.service import GroupsService
+from app.domain.qualifications.service import QualificationsService
 from app.domain.shifts.service import ShiftsService
 from app.domain.mobile_card.service import MobileCardService
 from app.domain.mobile_card.april_state import MobileCardAprilStateService
@@ -147,6 +148,10 @@ def get_courses_service(request: Request) -> CoursesService:
 
 def get_shifts_service(request: Request) -> ShiftsService:
     return get_container(request).shifts_service
+
+
+def get_qualifications_service(request: Request) -> QualificationsService:
+    return get_container(request).qualifications_service
 
 
 def get_volunteer_search_service(request: Request) -> VolunteerSearchService:

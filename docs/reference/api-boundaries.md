@@ -20,8 +20,8 @@ Consumers that generate typed clients should regenerate from `openapi.json`, pre
 
 | Consumer | Personal routes | Auth |
 | --- | --- | --- |
-| `kvarteret-internbevis` | `/api/v1/mobile-card/*`, `GET /api/now-playing`, `POST /api/v1/feedback/` | mobile-card bearer session; none |
-| `samfunnetibergen` | `POST /api/v1/volunteer-prospects`, `/api/v1/booking-requests*`, `/api/v1/event-interest/*`, `GET /api/v1/me/statistikk-tilgang`, `POST /api/v1/feedback/`, `GET /api/now-playing` | HMAC; forwarded session cookie; none |
+| `kvarteret-internbevis` | `/api/v1/mobile-card/*` (including `/api/v1/mobile-card/shifts/*` for Skiftlista), `GET /api/now-playing`, `POST /api/v1/feedback/` | mobile-card bearer session; none |
+| `samfunnetibergen` | `POST /api/v1/volunteer-prospects`, `/api/v1/booking-requests*`, `/api/v1/event-interest/*`, `GET /api/v1/me/statistikk-tilgang`, `/api/v1/shifts/*` (Skiftlista leader page), `POST /api/v1/feedback/`, `GET /api/now-playing` | HMAC; forwarded session cookie; none |
 
 ## `kvarteret-internbevis`
 
@@ -49,6 +49,15 @@ Reads the current profile with `Authorization: Bearer <mobile-card-session-token
 `POST /api/v1/mobile-card/client-events/session-logout`
 
 Accepts diagnostics when the mobile app logs a user out due to missing or invalid local credentials. This endpoint is write-only telemetry and returns `202`.
+
+### Skiftlista volunteer API
+
+`/api/v1/mobile-card/shifts/*` (`app/api/v1/mobile_shifts.py`) is the app's side of
+Skiftlista: the volunteer's placements, free places to take or ask for, wishes,
+absence, their week note and their own qualifications. It uses the same bearer
+session as the rest of mobile-card and acts only for the session's volunteer.
+Errors and warnings are `{"code", "data"}` objects, never text, so the app owns
+the Norwegian and English wording (`app/api/v1/shifts_responses.py`).
 
 ### Now-playing API
 
@@ -190,6 +199,19 @@ To rotate the signing secret without downtime, put the new value in Personal's
 `PERSONAL_SIGNING_PREVIOUS_SECRET`; deploy Personal, switch the website
 to the new value, verify submissions, and finally remove the previous value.
 There is deliberately no unsigned compatibility mode.
+
+### Skiftlista leader API
+
+`samfunnetibergen/apps/web/src/features/skiftlista/server/personal.ts` calls
+`/api/v1/shifts/*` (`app/api/v1/leader_shifts.py`) from the website's server for
+the leader page at `/nb/skiftlista`. Like the statistics access check, it forwards
+the leader's `kvarteret_session` cookie; no browser calls Personal directly.
+Every write also sends `X-Skiftlista-Client: samfunnetibergen`, which a page on
+another site cannot set, and may send the week version it read as `If-Match`; the
+answer carries the new version as `ETag`. Access is Admin, or Gruppeadmin of the
+group or a group above it. Errors and warnings are codes with data, as in the
+volunteer API. Personal redirects `/skiftlista` to the website's page after
+login (`WEBSITE_BASE_URL`).
 
 ## Booking request capture
 

@@ -469,3 +469,12 @@ def test_age_and_time_refusals_stay_for_a_leader_who_confirms() -> None:
 def test_a_volunteer_never_confirms() -> None:
     facts = replace(ALLOWED, qualification=None, in_pool=False)
     assert _refusals(facts, override=True) == [NotInPoolError, NotQualifiedError]
+
+
+def test_someone_on_trial_never_takes_a_place_themselves() -> None:
+    from app.domain.shifts.errors import NotPermittedError
+
+    on_trial = replace(ALLOWED, on_trial=True, qualification=QualificationStatus.IN_TRAINING)
+    assert NotPermittedError in _refusals(on_trial)
+    # A leader places them.
+    assert _refusals(replace(on_trial, by_leader=True)) == []

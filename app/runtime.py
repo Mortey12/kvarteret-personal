@@ -49,6 +49,8 @@ from app.domain.volunteers.repository import VolunteersRepository
 from app.domain.volunteer_applications.repository import VolunteerApplicationsRepository
 from app.domain.courses.service import CoursesService
 from app.domain.courses.repository import CoursesRepository
+from app.domain.qualifications.repository import QualificationsRepository
+from app.domain.qualifications.service import QualificationsService
 from app.domain.shifts.repository import ShiftsRepository
 from app.domain.shifts.service import ShiftsService
 from app.domain.agent_chat.repository import AgentChatRepository
@@ -142,6 +144,7 @@ class ApplicationContainer:
     groups_service: GroupsService
     courses_service: CoursesService
     shifts_service: ShiftsService
+    qualifications_service: QualificationsService
     volunteer_search_service: VolunteerSearchService
     admin_accounts_service: AdminAccountsService
     mobile_card_service: MobileCardService
@@ -247,6 +250,7 @@ def build_application_container(
         groups_service=GroupsService(),
         courses_service=CoursesService(repository=CoursesRepository()),
         shifts_service=ShiftsService(ShiftsRepository()),
+        qualifications_service=QualificationsService(QualificationsRepository()),
         volunteer_search_service=VolunteerSearchService(VolunteerSearchRepository()),
         admin_accounts_service=AdminAccountsService(
             repository=AdminAccountsRepository(),

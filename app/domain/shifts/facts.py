@@ -74,6 +74,16 @@ def whole_shift(shift: Row) -> TimeSpan:
     return TimeSpan(shift["id"], shift["starts_at"], shift["ends_at"])
 
 
+def trial_for(
+    trials: list[Row], shift: Row, tree: dict[int, tuple[int | None, str]]
+) -> Row | None:
+    chain = set(ancestors(shift["group_id"], tree))
+    return next(
+        (t for t in trials if t["group_id"] in chain and shift["starts_at"] < t["trial_ends_at"]),
+        None,
+    )
+
+
 _STATUS_RANK = {QualificationStatus.APPROVED: 2, QualificationStatus.IN_TRAINING: 1}
 
 
@@ -97,6 +107,8 @@ class Facts:
     weeks_off: dict[tuple[int, date], Row]
     # Placements of the volunteers on any shift near these shifts, from every group.
     nearby: list[Row]
+    # volunteer -> their applications on trial (read from the applications module)
+    trials: dict[int, list[Row]]
 
     @classmethod
     async def load(
@@ -130,7 +142,7 @@ class Facts:
         required = {}
         for group_id, chain in chains.items():
             required[group_id] = [
-                MissingCourse(row["id"])
+                MissingCourse(row["id"], row["name"])
                 for row in await repo.required_courses(chain)
             ]
         course_ids = {c.course_id for courses in required.values() for c in courses}
@@ -160,6 +172,9 @@ class Facts:
                 volunteer_ids, first_monday - timedelta(days=1), last_monday + timedelta(days=8)
             )
         volunteers = {row["id"]: row for row in await repo.volunteers(volunteer_ids)}
+        trials: dict[int, list[Row]] = defaultdict(list)
+        for row in await repo.trials(volunteer_ids):
+            trials[row["volunteer_id"]].append(row)
         return cls(
             tree=tree,
             shifts=shift_map,
@@ -176,6 +191,7 @@ class Facts:
             weekday_wishes=weekday_wishes,
             weeks_off=weeks_off,
             nearby=nearby,
+            trials=trials,
         )
 
     def week_state(self, shift: Row) -> WeekState:
@@ -187,10 +203,16 @@ class Facts:
         groups = self.memberships.get(volunteer_id, {}).get(semester, set())
         return bool(groups & self.pool_groups[shift["group_id"]])
 
+    def trial(self, volunteer_id: int, shift: Row) -> Row | None:
+        """The volunteer's trial that covers the shift: a trial verv in the shift's group or a
+        group above it, ending after the shift starts."""
+        return trial_for(self.trials.get(volunteer_id, []), shift, self.tree)
+
     def qualification(
         self, volunteer_id: int, shift: Row, place_kind: PlaceKind
     ) -> QualificationStatus | None:
-        """The best status for the place kind in the shift's group or a group above it."""
+        """The best status for the place kind in the shift's group or a group above it. Someone
+        on trial counts as in training, except on skiftleder places."""
         chain = set(ancestors(shift["group_id"], self.tree))
         found = [
             QualificationStatus(row["status"])
@@ -199,6 +221,8 @@ class Facts:
             and row["group_id"] in chain
             and row["place_kind"] == place_kind.value
         ]
+        if place_kind is not PlaceKind.SKIFTLEDER and self.trial(volunteer_id, shift):
+            found.append(QualificationStatus.IN_TRAINING)
         return max(found, key=_STATUS_RANK.__getitem__, default=None)
 
     def missing_courses(self, volunteer_id: int, shift: Row) -> tuple[MissingCourse, ...]:
@@ -208,7 +232,8 @@ class Facts:
             for course_id, completed in self.completions.get(volunteer_id, [])
             if course_is_valid(completed, semester)
         }
-        return tuple(c for c in self.required[shift["group_id"]] if c.course_id not in valid)
+        required = self.required.get(shift["group_id"], [])
+        return tuple(c for c in required if c.course_id not in valid)
 
     def wish(self, volunteer_id: int, shift: Row) -> WishAnswer | None:
         answer = self.wishes.get((volunteer_id, shift["id"]))
@@ -277,6 +302,7 @@ class Facts:
             other_spans=other_spans,
             wish=self.wish(volunteer_id, shift),
             week_off=self.week_off(volunteer_id, shift),
+            on_trial=self.trial(volunteer_id, shift) is not None,
         )
 
     def coverage(self, shift_id: int) -> list[PlaceCoverage]:

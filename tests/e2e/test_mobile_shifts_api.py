@@ -76,9 +76,9 @@ async def test_a_volunteer_finds_and_takes_a_free_place(places, client) -> None:
         {"group_id": STJERNESALEN, "name": "Stjernesalen"}
     ]
     free = (await client.get(f"{BASE}/free-places", params={"first": WEEK.isoformat()})).json()
-    assert {p["place_id"] for p in free} == {
-        places["skiftleder"], places["skjenker1"], places["skjenker2"]
-    }
+    assert [(p["place_id"], p["free"], p["allowed"]) for p in free] == [
+        (places["skiftleder"], 1, False), (places["skjenker1"], 2, True)
+    ]
 
     check = (await client.get(f"{BASE}/places/{places['skiftleder']}/check")).json()
     assert check["allowed"] is False

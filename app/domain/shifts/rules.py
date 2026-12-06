@@ -16,6 +16,7 @@ from app.domain.shifts.errors import (
     MultipleShiftsOnDayWarning,
     NoApprovedVolunteerOnShiftWarning,
     NotInPoolError,
+    NotPermittedError,
     NotQualifiedError,
     NotQualifiedWarning,
     OutsidePoolWarning,
@@ -45,6 +46,8 @@ MIN_PLACES = 2
 @dataclass(frozen=True, slots=True)
 class MissingCourse:
     course_id: int
+    # For the leader page; the rules only use the id.
+    name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +104,8 @@ class PlacementFacts:
     wish: WishAnswer | None = None
     # A week off agreed with a leader counts as cannot for every shift that week.
     week_off: bool = False
+    # On trial for the shift's group: a leader places them, they never take a place themselves.
+    on_trial: bool = False
 
 
 # Refusals a leader may confirm: the placement is then made, with a red warning instead. Every
@@ -134,6 +139,8 @@ def check_placement(facts: PlacementFacts, *, override: bool = False) -> Check:
             check.refusals.append(WeekNotPublishedError())
         if facts.now >= facts.span.starts_at:
             check.refusals.append(ShiftStartedError())
+        if facts.on_trial:
+            check.refusals.append(NotPermittedError("Someone on trial is placed by a leader."))
     # An absent holder does not block the place: they are replaced for the overlapping time.
     if any(not h.absent and h.span.overlaps(facts.span) for h in facts.holdings):
         check.refusals.append(PlaceTakenError())

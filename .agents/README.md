@@ -27,8 +27,9 @@ Verify cross-repo claims against code before editing durable docs.
 - `seeds/dev-snapshot.sql` is deliberately gitignored. The snapshot builder
   excludes secret-bearing tables and verifies anonymization, but the resulting
   organizational history must still be distributed out of band.
-- `samfunnetibergen` reads events from Sanity and calls Personal server-side
-  with HMAC-signed requests. `kvarteret-internbevis` reads events from the
+- `samfunnetibergen` reads events from Sanity and calls Personal server-side,
+  with HMAC-signed requests or, for statistics access and the Skiftlista leader
+  routes (`/api/v1/shifts`), the leader's forwarded session cookie. `kvarteret-internbevis` reads events from the
   website's `/api/v1/events`, not from Personal.
 
 ## Skills

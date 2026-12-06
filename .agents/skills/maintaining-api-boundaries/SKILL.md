@@ -28,7 +28,9 @@ IDs, OpenAPI output, generated clients, or docs that explain sibling API use.
 
 ## Consumer Notes
 
-- `kvarteret-internbevis` uses mobile-card, now-playing and feedback runtime
-  calls. It reads events from the website, not from Personal.
+- `kvarteret-internbevis` uses mobile-card (including the Skiftlista routes under
+  `/api/v1/mobile-card/shifts`), now-playing and feedback runtime calls. It reads
+  events from the website, not from Personal.
 - `samfunnetibergen` calls volunteer-prospect, booking-request, event-interest,
-  statistics-access, feedback and now-playing routes server-side.
+  statistics-access, Skiftlista leader (`/api/v1/shifts`), feedback and
+  now-playing routes server-side.

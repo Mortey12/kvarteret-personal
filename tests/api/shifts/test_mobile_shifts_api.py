@@ -137,10 +137,18 @@ def test_groups_are_the_volunteers_own(api):
 
 def test_free_places_default_to_two_weeks_and_refuse_long_ranges(api):
     api.service.list_free_places.return_value = [
-        FreePlace(31, PlaceKind.SKJENKER, 21, 2, "Kveldsskift", "Stjernesalen", STARTS, ENDS)
+        FreePlace(31, PlaceKind.SKJENKER, 21, 2, "Kveldsskift", "Stjernesalen", STARTS, ENDS,
+                  free=3, action="take"),
+        FreePlace(30, PlaceKind.SKIFTLEDER, 21, 2, "Kveldsskift", "Stjernesalen", STARTS, ENDS,
+                  refusals=[NotQualifiedError("skiftleder")], action="request", requested=True),
     ]
     response = api.client.get(f"{BASE}/free-places", params={"first": "2027-01-11"})
-    assert response.json()[0]["place_kind"] == "skjenker"
+    skjenker, skiftleder = response.json()
+    assert (skjenker["place_kind"], skjenker["free"], skjenker["allowed"]) == ("skjenker", 3, True)
+    assert skiftleder["allowed"] is False
+    assert skiftleder["refusals"][0]["code"] == "not_qualified"
+    assert (skjenker["action"], skjenker["requested"]) == ("take", False)
+    assert (skiftleder["action"], skiftleder["requested"]) == ("request", True)
     api.service.list_free_places.assert_awaited_once_with(
         VOLUNTEER, date(2027, 1, 11), date(2027, 1, 24), ME
     )
