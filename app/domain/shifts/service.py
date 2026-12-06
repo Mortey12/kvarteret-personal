@@ -632,8 +632,12 @@ class ShiftsService:
         actor: Actor,
         *,
         exchange: bool = False,
+        override: bool = False,
         expected_version: int | None = None,
     ) -> PlacementResult:
+        """Moves someone to another place, or swaps them with the one person there. Like placing,
+        the leader confirms with ``override`` what the rules refuse about the person (for either
+        of the two when swapping); time clashes and the age limit still refuse."""
         placement, shift = await self._placement_and_shift(placement_id, lock=True)
         await self._require_leader(actor, shift["group_id"])
         _target, target_shift = await self._shift_of_place(target_place_id, lock=True)
@@ -656,10 +660,10 @@ class ShiftsService:
                 by_leader=True,
                 now=now,
                 ignore=ignore,
-            )
+            ),
+            override=override,
         )
-        if check.refusals:
-            raise check.refusals[0]
+        refusals = list(check.refusals)
         if swap is not None:
             back = check_placement(
                 facts.placement_facts(
@@ -668,10 +672,15 @@ class ShiftsService:
                     by_leader=True,
                     now=now,
                     ignore=ignore,
-                )
+                ),
+                override=override,
             )
-            if back.refusals:
-                raise back.refusals[0]
+            refusals += back.refusals
+        if refusals:
+            fixed = [r for r in refusals if not isinstance(r, CONFIRMABLE)]
+            if not fixed:
+                raise ConfirmationRequiredError(refusals)
+            raise fixed[0]
         await self._touch_week(shift, actor, by_leader=True, expected_version=expected_version)
         if _week_of(target_shift) != _week_of(shift):
             await self._touch_week(target_shift, actor, by_leader=True)

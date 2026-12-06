@@ -254,6 +254,22 @@ async def test_a_want_set_after_publishing_is_a_request_on_the_board(session) ->
     assert week.shifts[0].requested_by == []
 
 
+async def test_moving_someone_placed_without_a_course_asks_the_leader_again(session) -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+    placed = await service.place_volunteer(places["skjenker1"], SARA, ADMIN, override=True)
+
+    with pytest.raises(ConfirmationRequiredError):
+        await service.move_placement(placed.placement.placement_id, places["skjenker2"], ADMIN)
+    moved = await service.move_placement(
+        placed.placement.placement_id, places["skjenker2"], ADMIN, override=True
+    )
+
+    assert moved.placement.place_id == places["skjenker2"]
+    assert PrerequisiteOverriddenWarning(places["skjenker2"], SARA, BRANNKURS) in moved.warnings
+
+
 async def test_a_leader_placing_someone_who_has_the_week_off_gets_a_red_warning(session) -> None:
     service = _service()
     await _setup_stjernesalen(service)
