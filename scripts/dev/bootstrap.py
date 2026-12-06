@@ -100,9 +100,16 @@ def load_snapshot() -> None:
 
 
 async def main() -> None:
+    from seed_target import CONFIRM_ENV, SeedRefused, check_database_target  # noqa: PLC0415
+
+    try:
+        check_database_target(DEV_DATABASE_URL, os.environ.get(CONFIRM_ENV))
+    except SeedRefused as refusal:
+        raise SystemExit(f"Refused: {refusal}") from None
     await wait_for_database()
     migrate()
 
+    from seed_shifts import seed_shifts  # noqa: PLC0415
     from seed_synthetic import ensure_dev_admin, seed  # noqa: PLC0415
 
     if await is_seeded():
@@ -112,6 +119,11 @@ async def main() -> None:
     else:
         print("No seeds/dev-snapshot.sql found — using the synthetic seed.")
         await seed(DEV_DATABASE_URL)
+
+    if not SNAPSHOT_PATH.exists():
+        # Skiftlista test data, only on the synthetic seed, so fake subgroups never mix with a
+        # real (anonymized) group structure. Does nothing when it already exists.
+        await seed_shifts(DEV_DATABASE_URL)
 
     from app.config import Settings  # noqa: PLC0415
     from app.db.session import build_database_runtime  # noqa: PLC0415

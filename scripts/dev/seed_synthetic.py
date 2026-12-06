@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import insert, select
@@ -41,6 +42,7 @@ from app.db.tables import (
 )
 from app.shared.semester import get_current_semester_code
 from app.shared.slugs import slugify
+from seed_target import CONFIRM_ENV, SeedRefused, check_database_target, ensure_only_fake_people
 
 DEV_ADMIN_EMAIL = os.environ.get("DEV_ADMIN_EMAIL", "dev@kvarteret.dev")
 
@@ -121,6 +123,7 @@ def _seed_token(label: str) -> str:
 
 
 async def seed(database_url: str) -> None:
+    check_database_target(database_url, os.environ.get(CONFIRM_ENV))
     rng = random.Random(42)
     settings = Settings(database_url=database_url, app_env="development")
     runtime = build_database_runtime(settings)
@@ -130,6 +133,7 @@ async def seed(database_url: str) -> None:
 
     try:
         async with session_scope(runtime) as session:
+            await ensure_only_fake_people(session)
             existing = await session.scalar(select(groups.c.id).limit(1))
             if existing is not None:
                 print("Database already seeded; skipping (use make dev-reset to start over).")
@@ -349,4 +353,7 @@ if __name__ == "__main__":
         "DEV_DATABASE_URL",
         "postgresql+asyncpg://postgres:postgres@localhost:55432/kvarteret_personal_dev",
     )
-    asyncio.run(seed(url))
+    try:
+        asyncio.run(seed(url))
+    except SeedRefused as refusal:
+        raise SystemExit(f"Refused: {refusal}") from None
