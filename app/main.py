@@ -15,6 +15,7 @@ from starlette.types import Message
 from opentelemetry import trace
 
 from app.api.router import api_router
+from app.api.v1.shifts_responses import install_shifts_error_handler
 from app.db.session import (
     reset_request_session,
     rollback_request_session,
@@ -67,6 +68,7 @@ def create_app(container=None) -> FastAPI:
     _install_request_session_middleware(app, resolved_container)
     _install_request_context_middleware(app)
     _install_http_exception_handler(app)
+    install_shifts_error_handler(app)
     _include_routers(app)
     app.add_middleware(CanonicalWebMiddleware)
     configure_telemetry(
