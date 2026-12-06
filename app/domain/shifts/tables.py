@@ -198,6 +198,9 @@ shift_weeks = Table(
     # Set when a leader changes a published week; cleared when it is published again.
     Column("changed_after_publish_at", DateTime(timezone=True)),
     Column("changed_after_publish_by", UUID(as_uuid=True)),
+    # When the week was published; cleared when it is set back to draft. A "want" a volunteer
+    # sets after this is them asking for the shift.
+    Column("published_at", DateTime(timezone=True)),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     CheckConstraint(_one_of("state", WeekState), name="shift_weeks_state_valid"),
 )

@@ -232,6 +232,28 @@ async def test_a_volunteer_cannot_check_a_place_outside_their_own_bar(session) -
     assert result.refusals == []
 
 
+async def test_a_want_set_after_publishing_is_a_request_on_the_board(session) -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+    kari = Actor(auth_user_id=uuid4(), volunteer_id=KARI)
+    # Kari wanted the shift before the week was published: an ordinary answer.
+    await service.set_wishes(KARI, [(places["shift"], WishAnswer.WANT)], kari)
+    await service.publish_week(STJERNESALEN, WEEK, ADMIN)
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    assert week.shifts[0].requested_by == []
+
+    # Sara asks for it after publishing, as the app does.
+    await ShiftsRepository().set_wish(SARA, places["shift"], WishAnswer.WANT.value)
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    assert week.shifts[0].requested_by == [SARA]
+
+    # Once she is placed, she is no longer asking.
+    await service.place_volunteer(places["skjenker1"], SARA, ADMIN, override=True)
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    assert week.shifts[0].requested_by == []
+
+
 async def test_a_leader_placing_someone_who_has_the_week_off_gets_a_red_warning(session) -> None:
     service = _service()
     await _setup_stjernesalen(service)

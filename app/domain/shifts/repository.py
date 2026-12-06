@@ -440,14 +440,21 @@ class ShiftsRepository(SqlAlchemyRepository):
         )
 
     async def set_week_state(self, group_id: int, week_start: date, state: str) -> None:
-        """Publishing, or setting back to draft, clears the "changed after publish" mark."""
+        """Publishing, or setting back to draft, clears the "changed after publish" mark. The
+        first publish sets ``published_at``, publishing again keeps it, and a draft clears it."""
+        w = shift_weeks
+        published = state == "published"
         await self.execute(
-            update(shift_weeks)
-            .where(shift_weeks.c.group_id == group_id, shift_weeks.c.week_start == week_start)
+            update(w)
+            .where(w.c.group_id == group_id, w.c.week_start == week_start)
             .values(
                 state=state,
                 changed_after_publish_at=None,
                 changed_after_publish_by=None,
+                # The real time, not the transaction's, so it orders against wishes set in the same one.
+                published_at=func.coalesce(w.c.published_at, func.clock_timestamp())
+                if published
+                else None,
                 updated_at=func.now(),
             )
         )
@@ -464,6 +471,18 @@ class ShiftsRepository(SqlAlchemyRepository):
             )
         )
 
+    async def requests(self, shift_ids: list[int], since: datetime) -> list[Row]:
+        """Who answered "want" for these shifts after ``since``: asking for the shift once the
+        week is published."""
+        if not shift_ids:
+            return []
+        w = shift_wishes
+        return await self.fetch_all_mappings(
+            select(w.c.shift_id, w.c.volunteer_id).where(
+                w.c.shift_id.in_(shift_ids), w.c.answer == "want", w.c.updated_at >= since
+            )
+        )
+
     async def weekday_wishes(self, volunteer_ids: set[int], semesters: set[int]) -> list[Row]:
         if not volunteer_ids:
             return []
@@ -477,10 +496,16 @@ class ShiftsRepository(SqlAlchemyRepository):
     async def set_wish(self, volunteer_id: int, shift_id: int, answer: str) -> None:
         await self.execute(
             insert(shift_wishes)
-            .values(volunteer_id=volunteer_id, shift_id=shift_id, answer=answer)
+            .values(
+                volunteer_id=volunteer_id,
+                shift_id=shift_id,
+                answer=answer,
+                # The real time, compared with when the week was published.
+                updated_at=func.clock_timestamp(),
+            )
             .on_conflict_do_update(
                 index_elements=[shift_wishes.c.shift_id, shift_wishes.c.volunteer_id],
-                set_={"answer": answer, "updated_at": func.now()},
+                set_={"answer": answer, "updated_at": func.clock_timestamp()},
             )
         )
 

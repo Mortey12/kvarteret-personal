@@ -190,6 +190,7 @@ def upgrade() -> None:
         sa.Column("version", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("changed_after_publish_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("changed_after_publish_by", postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column("published_at", sa.DateTime(timezone=True), nullable=True),
         _updated_at(),
         sa.CheckConstraint("state IN ('draft', 'published')", name="shift_weeks_state_valid"),
         schema="public",

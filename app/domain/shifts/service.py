@@ -216,6 +216,13 @@ class ShiftsService:
         shift_rows, members, facts = await self._load_week(group_id, monday)
         pool = await self._build_pool(group_id, monday, shift_rows, members, facts)
         now = self._clock()
+        row = await self.repository.week_row(group_id, monday) or {}
+        asked: dict[int, list[int]] = {}
+        if row.get("state") == WeekState.PUBLISHED and row.get("published_at"):
+            for r in await self.repository.requests(
+                [s["id"] for s in shift_rows], row["published_at"]
+            ):
+                asked.setdefault(r["shift_id"], []).append(r["volunteer_id"])
         views = []
         for shift in shift_rows:
             places, holders = [], []
@@ -244,9 +251,16 @@ class ShiftsService:
                     places=places,
                     wish_counts=_count_wishes(shift["id"], pool),
                     warnings=shift_warnings(shift["id"], holders) + self._coverage(facts, shift["id"]),
+                    requested_by=sorted(
+                        set(asked.get(shift["id"], []))
+                        - {
+                            p["volunteer_id"]
+                            for p in facts.placements
+                            if p["shift_id"] == shift["id"] and not p["absent"]
+                        }
+                    ),
                 )
             )
-        row = await self.repository.week_row(group_id, monday) or {}
         return Week(
             group_id,
             monday,

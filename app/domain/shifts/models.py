@@ -82,6 +82,8 @@ class ShiftView:
     places: list[PlaceView]
     wish_counts: WishCounts
     warnings: list[ShiftWarning]
+    # Who asked for the shift after the week was published and is not on it.
+    requested_by: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
