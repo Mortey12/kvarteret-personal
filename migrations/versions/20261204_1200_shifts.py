@@ -1,8 +1,5 @@
 """Skiftlista: shifts, places, placements, wishes, weeks, templates, closed periods, settings.
 
-Also adds ``courses.leader_may_override``: whether a leader may place someone who lacks that
-course. No by default.
-
 Revision ID: 20261204_1200
 Revises: 20261203_1200
 """
@@ -68,11 +65,6 @@ def _group_id(**kwargs) -> sa.Column:
 
 
 def upgrade() -> None:
-    op.add_column(
-        "courses",
-        sa.Column("leader_may_override", sa.Boolean(), nullable=False, server_default=sa.false()),
-        schema="public",
-    )
 
     op.create_table(
         "shift_venues",
@@ -259,4 +251,3 @@ def upgrade() -> None:
 def downgrade() -> None:
     for table_name in reversed(TABLES):
         op.drop_table(table_name, schema="public")
-    op.drop_column("courses", "leader_may_override", schema="public")

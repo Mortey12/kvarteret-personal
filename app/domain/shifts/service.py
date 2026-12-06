@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from app.domain.qualifications.tables import PlaceKind, QualificationStatus
 from app.domain.shifts.errors import (
+    ConfirmationRequiredError,
     GroupNotEnabledError,
     InvalidInputError,
     NoLongerAllowedWarning,
@@ -62,6 +63,7 @@ from app.domain.shifts.models import (
 )
 from app.domain.shifts.repository import Row, ShiftsRepository
 from app.domain.shifts.rules import (
+    CONFIRMABLE,
     Holder,
     TimeSpan,
     check_place_count,
@@ -559,7 +561,11 @@ class ShiftsService:
         )
         check = check_placement(placement_facts, override=override and by_leader)
         if check.refusals:
-            raise check.refusals[0]
+            # A leader sees every reason a leader may confirm, and confirms with ``override``.
+            if by_leader and check.only_confirmable():
+                raise ConfirmationRequiredError(check.refusals)
+            fixed = [r for r in check.refusals if not isinstance(r, CONFIRMABLE)]
+            raise (fixed if by_leader and fixed else check.refusals)[0]
         await self._touch_week(
             shift, actor, by_leader=by_leader, expected_version=expected_version
         )

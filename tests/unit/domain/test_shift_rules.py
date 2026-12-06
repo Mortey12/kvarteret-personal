@@ -17,6 +17,8 @@ from app.domain.shifts.errors import (
     NoApprovedVolunteerOnShiftWarning,
     NotInPoolError,
     NotQualifiedError,
+    NotQualifiedWarning,
+    OutsidePoolWarning,
     OverlappingShiftError,
     PlaceTakenError,
     PrerequisiteNotMetError,
@@ -28,7 +30,6 @@ from app.domain.shifts.errors import (
     ShiftWarning,
     SkiftlederInTrainingWarning,
     UncoveredReason,
-    UnapprovedSkiftlederWarning,
     WeekNotPublishedError,
     WishedCannotWarning,
     severity,
@@ -146,16 +147,18 @@ def test_missing_birth_date_refuses_a_volunteer_and_warns_a_leader() -> None:
     assert check.warnings == [BirthDateMissingWarning(place_id=1, volunteer_id=10)]
 
 
-def test_a_missing_course_can_only_be_overridden_by_a_leader_when_the_course_allows_it() -> None:
-    brannkurs = MissingCourse(course_id=5, leader_may_override=True)
-    barkurs = MissingCourse(course_id=6, leader_may_override=False)
+def test_a_leader_may_confirm_any_missing_course() -> None:
+    brannkurs = MissingCourse(course_id=5)
+    barkurs = MissingCourse(course_id=6)
     facts = replace(ALLOWED, by_leader=True, missing_courses=(brannkurs, barkurs))
 
     check = check_placement(facts, override=True)
 
-    assert [type(error) for error in check.refusals] == [PrerequisiteNotMetError]
-    assert check.refusals[0].course_id == 6
-    assert check.warnings == [PrerequisiteOverriddenWarning(1, 10, 5)]
+    assert check.refusals == []
+    assert check.warnings == [
+        PrerequisiteOverriddenWarning(1, 10, 5),
+        PrerequisiteOverriddenWarning(1, 10, 6),
+    ]
     # Without override, or as the volunteer, both courses refuse.
     assert _refusals(facts) == [PrerequisiteNotMetError, PrerequisiteNotMetError]
     volunteer = replace(facts, by_leader=False)
@@ -391,11 +394,15 @@ def test_severity_marks_what_stops_a_shift_as_a_problem() -> None:
     assert severity(uncovered(UncoveredReason.ALONE)) is Severity.WARNING
     assert severity(SkiftlederInTrainingWarning(100)) is Severity.WARNING
     assert severity(MultipleShiftsOnDayWarning(10, date(2027, 1, 15))) is Severity.PROBLEM
+    # What a leader confirmed against the rules is red until it is sorted out.
+    assert severity(NotQualifiedWarning(1, 10, "skjenker")) is Severity.PROBLEM
+    assert severity(OutsidePoolWarning(1, 10)) is Severity.PROBLEM
+    assert severity(PrerequisiteOverriddenWarning(1, 10, 5)) is Severity.PROBLEM
 
 
-def test_every_warning_is_one_of_the_ten() -> None:
+def test_every_warning_is_one_of_the_eleven() -> None:
     # A new warning must be added to ShiftWarning, and given a severity, on purpose.
-    assert len(get_args(ShiftWarning)) == 10
+    assert len(get_args(ShiftWarning)) == 11
 
 
 def test_a_leader_placing_someone_who_said_cannot_is_warned() -> None:
@@ -424,22 +431,41 @@ def test_another_shift_the_same_week_gives_a_week_warning() -> None:
     assert check_placement(replace(ALLOWED, other_spans=(next_monday,))).warnings == []
 
 
-def test_a_leader_may_confirm_a_skiftleder_without_the_qualification() -> None:
-    facts = replace(
-        ALLOWED, place_kind=PlaceKind.SKIFTLEDER, qualification=None, by_leader=True
-    )
+def test_a_leader_may_confirm_any_place_without_the_qualification() -> None:
+    for kind in (PlaceKind.SKIFTLEDER, PlaceKind.SKJENKER, PlaceKind.KOKK):
+        facts = replace(ALLOWED, place_kind=kind, qualification=None, by_leader=True)
 
-    refused = check_placement(facts)
+        refused = check_placement(facts)
+        confirmed = check_placement(facts, override=True)
+
+        assert [type(error) for error in refused.refusals] == [NotQualifiedError]
+        assert refused.only_confirmable()
+        assert confirmed.refusals == []
+        assert confirmed.warnings == [NotQualifiedWarning(1, 10, kind.value)]
+
+
+def test_a_leader_may_confirm_someone_outside_the_pool() -> None:
+    facts = replace(ALLOWED, in_pool=False, by_leader=True)
+    assert check_placement(facts).only_confirmable()
     confirmed = check_placement(facts, override=True)
-
-    assert [type(error) for error in refused.refusals] == [NotQualifiedError]
-    assert refused.refusals[0].leader_may_override is True
     assert confirmed.refusals == []
-    assert confirmed.warnings == [UnapprovedSkiftlederWarning(place_id=1, volunteer_id=10)]
+    assert confirmed.warnings == [OutsidePoolWarning(place_id=1, volunteer_id=10)]
 
 
-def test_other_places_need_the_qualification_even_when_confirmed() -> None:
-    facts = replace(ALLOWED, qualification=None, by_leader=True)
-    check = check_placement(facts, override=True)
-    assert [type(error) for error in check.refusals] == [NotQualifiedError]
-    assert check.refusals[0].leader_may_override is False
+def test_age_and_time_refusals_stay_for_a_leader_who_confirms() -> None:
+    too_young = replace(
+        ALLOWED, by_leader=True, venue_min_age=20, birth_date=date(2007, 1, 16), qualification=None
+    )
+    taken = replace(ALLOWED, by_leader=True, holdings=(Holding(11, SHIFT),))
+    on_shift = replace(ALLOWED, by_leader=True, on_shift_already=True)
+
+    young = check_placement(too_young, override=True)
+    assert [type(error) for error in young.refusals] == [AgeRequirementNotMetError]
+    assert not check_placement(too_young).only_confirmable()
+    assert _refusals(taken, override=True) == [PlaceTakenError]
+    assert _refusals(on_shift, override=True) == [AlreadyOnShiftError]
+
+
+def test_a_volunteer_never_confirms() -> None:
+    facts = replace(ALLOWED, qualification=None, in_pool=False)
+    assert _refusals(facts, override=True) == [NotInPoolError, NotQualifiedError]

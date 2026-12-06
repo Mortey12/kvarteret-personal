@@ -14,12 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import reset_request_session, set_request_session
 from app.domain.qualifications.tables import PlaceKind
 from app.domain.shifts.errors import (
+    ConfirmationRequiredError,
+    NotQualifiedWarning,
+    PrerequisiteOverriddenWarning,
     InvalidInputError,
     NotPermittedError,
     OverlappingShiftError,
     PlaceTakenError,
     PrerequisiteNotMetError,
-    NoLongerAllowedWarning,
     ShiftUncoveredWarning,
     UncoveredReason,
     WeekChangedError,
@@ -89,7 +91,7 @@ async def _seed(session) -> None:
                (12, 2, 'skiftleder', 'approved'), (13, 1, 'skjenker', 'in_training')
     """))
     await session.execute(text("""
-        INSERT INTO public.courses (id, name, leader_may_override) VALUES (1, 'Brannkurs', true)
+        INSERT INTO public.courses (id, name) VALUES (1, 'Brannkurs')
     """))
     await session.execute(text(
         "INSERT INTO public.group_course_requirements (course_id, group_id) VALUES (1, 1)"
@@ -183,11 +185,13 @@ async def test_missing_course_refuses_unless_a_leader_overrides(session) -> None
     await _setup_stjernesalen(service)
     places = await _places(service)
 
-    with pytest.raises(PrerequisiteNotMetError):
+    with pytest.raises(ConfirmationRequiredError) as asked:
         await service.place_volunteer(places["skjenker1"], SARA, ADMIN)
+    assert [type(r) for r in asked.value.reasons] == [PrerequisiteNotMetError]
     result = await service.place_volunteer(places["skjenker1"], SARA, ADMIN, override=True)
 
     assert result.placement.volunteer_id == SARA
+    assert PrerequisiteOverriddenWarning(places["skjenker1"], SARA, BRANNKURS) in result.warnings
 
 
 async def test_volunteers_take_places_only_in_published_weeks_and_their_wish_becomes_want(
@@ -402,8 +406,8 @@ async def test_the_board_shows_someone_who_lost_their_qualification_in_red(sessi
     week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
 
     kari = week.shifts[0].places[1].placements[0]
-    assert [type(w) for w in kari.warnings] == [NoLongerAllowedWarning]
-    assert type(kari.warnings[0].refusal).__name__ == "NotQualifiedError"
+    # She stays placed, with the same red warning as if a leader had confirmed it.
+    assert kari.warnings == [NotQualifiedWarning(places["skjenker1"], KARI, "skjenker")]
 
 
 async def test_the_board_counts_answers_and_who_has_not_answered(session) -> None:

@@ -1,6 +1,6 @@
 """Tables owned by the courses module."""
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Integer, Table, Text, false
+from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Integer, Table, Text
 
 from app.db.metadata import public_metadata
 
@@ -11,8 +11,6 @@ courses = Table(
     Column("name", Text, nullable=False),
     Column("description", Text),
     Column("created_at", DateTime(timezone=True)),
-    # Whether a leader may place someone on a shift who lacks this course (Skiftlista).
-    Column("leader_may_override", Boolean, nullable=False, server_default=false()),
 )
 
 course_completions = Table(

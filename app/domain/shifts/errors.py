@@ -1,4 +1,4 @@
-"""The 19 errors and 10 named warnings from the overview.
+"""The 20 errors and 11 named warnings from the overview.
 
 Errors carry data and an English message for the log, never text for the user. The API turns
 the error type into a status code and text. Warnings are returned with a result, never raised.
@@ -63,17 +63,16 @@ class OverlappingShiftError(ShiftsError):
 
 
 class NotInPoolError(ShiftsError):
-    """The volunteer is not in the group's pool."""
+    """The volunteer is not in the group's pool. A leader may confirm and place them anyway."""
 
 
 class NotQualifiedError(ShiftsError):
-    """No qualification for the place kind, neither approved nor in training. On a skiftleder
-    place a leader may confirm and place the person anyway."""
+    """No qualification for the place kind, neither approved nor in training. A leader may
+    confirm and place the person anyway."""
 
-    def __init__(self, place_kind: str, leader_may_override: bool = False) -> None:
+    def __init__(self, place_kind: str) -> None:
         super().__init__(f"No qualification for {place_kind}.")
         self.place_kind = place_kind
-        self.leader_may_override = leader_may_override
 
 
 class AgeRequirementNotMetError(ShiftsError):
@@ -85,12 +84,21 @@ class AgeRequirementNotMetError(ShiftsError):
 
 
 class PrerequisiteNotMetError(ShiftsError):
-    """A required course has no valid completion."""
+    """A required course has no valid completion. A leader may confirm and place them anyway."""
 
-    def __init__(self, course_id: int, leader_may_override: bool) -> None:
+    def __init__(self, course_id: int) -> None:
         super().__init__(f"No valid completion of course {course_id}.")
         self.course_id = course_id
-        self.leader_may_override = leader_may_override
+
+
+class ConfirmationRequiredError(ShiftsError):
+    """A leader places someone the rules would refuse, but only for reasons a leader may
+    confirm (qualification, course, outside the pool). Carries every reason, so the leader sees
+    them all before confirming with ``override``."""
+
+    def __init__(self, reasons: list[ShiftsError]) -> None:
+        super().__init__("The leader must confirm: " + "; ".join(str(r) for r in reasons))
+        self.reasons = reasons
 
 
 class WeekPublishedError(ShiftsError):
@@ -202,9 +210,18 @@ class NoLongerAllowedWarning:
 
 
 @dataclass(frozen=True, slots=True)
-class UnapprovedSkiftlederWarning:
-    """A leader confirmed placing someone without skiftleder qualification on a skiftleder
-    place. Clears when they are qualified."""
+class NotQualifiedWarning:
+    """A leader confirmed placing someone without the qualification for the place kind. Clears
+    when they are qualified."""
+
+    place_id: int
+    volunteer_id: int
+    place_kind: str
+
+
+@dataclass(frozen=True, slots=True)
+class OutsidePoolWarning:
+    """A leader confirmed placing someone from outside the group's pool."""
 
     place_id: int
     volunteer_id: int
@@ -227,7 +244,8 @@ ShiftWarning = (
     | ShiftUncoveredWarning
     | WishedCannotWarning
     | NoLongerAllowedWarning
-    | UnapprovedSkiftlederWarning
+    | NotQualifiedWarning
+    | OutsidePoolWarning
     | BirthDateMissingWarning
 )
 
@@ -248,7 +266,9 @@ def severity(warning: ShiftWarning) -> Severity:
         NoApprovedVolunteerOnShiftWarning
         | WishedCannotWarning
         | NoLongerAllowedWarning
-        | UnapprovedSkiftlederWarning
+        | NotQualifiedWarning
+        | OutsidePoolWarning
+        | PrerequisiteOverriddenWarning
         | MultipleShiftsOnDayWarning,
     ):
         return Severity.PROBLEM

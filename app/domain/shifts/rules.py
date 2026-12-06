@@ -17,6 +17,8 @@ from app.domain.shifts.errors import (
     NoApprovedVolunteerOnShiftWarning,
     NotInPoolError,
     NotQualifiedError,
+    NotQualifiedWarning,
+    OutsidePoolWarning,
     OverlappingShiftError,
     PlaceTakenError,
     PrerequisiteNotMetError,
@@ -27,7 +29,6 @@ from app.domain.shifts.errors import (
     ShiftsError,
     ShiftWarning,
     SkiftlederInTrainingWarning,
-    UnapprovedSkiftlederWarning,
     UncoveredReason,
     WeekNotPublishedError,
     WishedCannotWarning,
@@ -44,7 +45,6 @@ MIN_PLACES = 2
 @dataclass(frozen=True, slots=True)
 class MissingCourse:
     course_id: int
-    leader_may_override: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,18 +103,28 @@ class PlacementFacts:
     week_off: bool = False
 
 
+# Refusals a leader may confirm: the placement is then made, with a red warning instead. Every
+# other refusal stays, for leaders too: the place is taken, the person is already on the shift or
+# on another shift at the same time, too young for the venue, or the shift is called off.
+CONFIRMABLE = (NotQualifiedError, PrerequisiteNotMetError, NotInPoolError)
+
+
 @dataclass(slots=True)
 class Check:
     refusals: list[ShiftsError] = field(default_factory=list)
     warnings: list[ShiftWarning] = field(default_factory=list)
 
+    def only_confirmable(self) -> bool:
+        """Whether there are refusals and a leader may confirm every one of them."""
+        return bool(self.refusals) and all(isinstance(r, CONFIRMABLE) for r in self.refusals)
+
 
 def check_placement(facts: PlacementFacts, *, override: bool = False) -> Check:
     """Refusals and warnings for placing ``facts.volunteer_id`` on ``facts.place_id``.
 
-    ``override`` is a leader confirming the red warnings: a missing course becomes a warning for
-    courses where ``leader_may_override`` is set, and so does a skiftleder place for someone
-    without the skiftleder qualification.
+    ``override`` is a leader confirming: the refusals in ``CONFIRMABLE`` (no qualification for
+    the place kind, a missing course, outside the pool) become red warnings. Volunteers never
+    override.
     """
     check = Check()
     if facts.shift_cancelled:
@@ -143,26 +153,27 @@ def check_placement(facts: PlacementFacts, *, override: bool = False) -> Check:
         check.warnings.append(
             WishedCannotWarning(facts.place_id, facts.volunteer_id, week_off=facts.week_off)
         )
+    confirmed = override and facts.by_leader
     if not facts.in_pool:
-        check.refusals.append(NotInPoolError())
-    if facts.qualification is None:
-        # A leader may confirm a skiftleder place for someone without the qualification; every
-        # other place needs the qualification.
-        confirmable = facts.place_kind is PlaceKind.SKIFTLEDER
-        if confirmable and override and facts.by_leader:
-            check.warnings.append(UnapprovedSkiftlederWarning(facts.place_id, facts.volunteer_id))
+        if confirmed:
+            check.warnings.append(OutsidePoolWarning(facts.place_id, facts.volunteer_id))
         else:
-            check.refusals.append(NotQualifiedError(facts.place_kind.value, confirmable))
+            check.refusals.append(NotInPoolError())
+    if facts.qualification is None:
+        if confirmed:
+            check.warnings.append(
+                NotQualifiedWarning(facts.place_id, facts.volunteer_id, facts.place_kind.value)
+            )
+        else:
+            check.refusals.append(NotQualifiedError(facts.place_kind.value))
     _check_age(facts, check)
     for course in facts.missing_courses:
-        if override and facts.by_leader and course.leader_may_override:
+        if confirmed:
             check.warnings.append(
                 PrerequisiteOverriddenWarning(facts.place_id, facts.volunteer_id, course.course_id)
             )
         else:
-            check.refusals.append(
-                PrerequisiteNotMetError(course.course_id, course.leader_may_override)
-            )
+            check.refusals.append(PrerequisiteNotMetError(course.course_id))
     return check
 
 

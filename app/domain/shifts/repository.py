@@ -191,7 +191,7 @@ class ShiftsRepository(SqlAlchemyRepository):
 
     async def required_courses(self, group_ids: set[int]) -> list[Row]:
         stmt = (
-            select(courses.c.id, courses.c.leader_may_override)
+            select(courses.c.id)
             .join(group_course_requirements, group_course_requirements.c.course_id == courses.c.id)
             .where(group_course_requirements.c.group_id.in_(group_ids))
             .distinct()

@@ -130,7 +130,7 @@ class Facts:
         required = {}
         for group_id, chain in chains.items():
             required[group_id] = [
-                MissingCourse(row["id"], row["leader_may_override"])
+                MissingCourse(row["id"])
                 for row in await repo.required_courses(chain)
             ]
         course_ids = {c.course_id for courses in required.values() for c in courses}
