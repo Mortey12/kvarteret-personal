@@ -214,6 +214,20 @@ async def test_volunteers_take_places_only_in_published_weeks_and_their_wish_bec
         await service.place_volunteer(places["skjenker2"], OLA, kari)
 
 
+async def test_a_volunteer_cannot_check_a_place_outside_their_own_bar(session) -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+    await service.publish_week(STJERNESALEN, WEEK, ADMIN)
+    ola = Actor(auth_user_id=uuid4(), volunteer_id=OLA)
+
+    with pytest.raises(NotPermittedError):
+        await service.check_placement(places["skjenker1"], OLA, ola)
+    result = await service.check_placement(places["skjenker1"], OLA, ADMIN)
+
+    assert result.refusals == []
+
+
 async def test_a_leader_placing_someone_who_has_the_week_off_gets_a_red_warning(session) -> None:
     service = _service()
     await _setup_stjernesalen(service)
