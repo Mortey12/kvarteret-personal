@@ -24,11 +24,17 @@ from app.api.v1.shifts_responses import (
     error_body,
     warning_bodies,
 )
-from app.dependencies import get_mobile_card_service, get_shifts_service
+from app.dependencies import (
+    get_mobile_card_service,
+    get_qualifications_service,
+    get_shifts_service,
+)
 from app.domain.mobile_card.errors import MobileCardInvalidAccessCodeError
 from app.domain.mobile_card.service import MobileCardService
-from app.domain.qualifications.tables import PlaceKind
-from app.domain.shifts.errors import InvalidInputError, NotPermittedError
+from app.domain.qualifications import errors as qualification_errors
+from app.domain.qualifications.service import QualificationsService
+from app.domain.qualifications.tables import PlaceKind, QualificationStatus
+from app.domain.shifts.errors import InvalidInputError, NotFoundError, NotPermittedError
 from app.domain.shifts.models import Actor, FreePlace, PlacementResult
 from app.domain.shifts.service import ShiftsService
 from app.domain.shifts.tables import WishAnswer
@@ -406,3 +412,63 @@ async def set_week_note(
     Any day of the week will do. An empty note removes it."""
     await service.set_week_note(_vid(actor), week, payload.note, actor)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# Training
+
+
+class OwnQualificationOut(_Out):
+    group_id: int
+    place_kind: PlaceKind
+    status: QualificationStatus
+    # Takes training shifts for this place kind: as skiftleder, training a skiftleder; as
+    # skjenker or kokk, training new members.
+    takes_trainees: bool
+
+
+class TakesTraineesIn(_In):
+    takes_trainees: bool
+
+
+Qualifications = Annotated[QualificationsService, Depends(get_qualifications_service)]
+
+
+@router.get(
+    "/qualifications",
+    response_model=list[OwnQualificationOut],
+    operation_id="listMyShiftQualifications",
+    responses=_ERRORS,
+)
+async def list_qualifications(
+    actor: Volunteer, qualifications: Qualifications
+) -> list[OwnQualificationOut]:
+    """The volunteer's own qualifications, with whether they take training shifts."""
+    rows = await qualifications.list_own_qualifications(_vid(actor))
+    return [OwnQualificationOut.model_validate(q) for q in rows]
+
+
+@router.put(
+    "/qualifications/{group_id}/{place_kind}/takes-trainees",
+    response_model=OwnQualificationOut,
+    operation_id="setMyShiftTakesTrainees",
+    responses=_ERRORS,
+)
+async def set_takes_trainees(
+    actor: Volunteer,
+    qualifications: Qualifications,
+    group_id: int,
+    place_kind: PlaceKind,
+    payload: TakesTraineesIn,
+) -> OwnQualificationOut:
+    """Turn training shifts on or off for yourself. On from the start."""
+    try:
+        saved = await qualifications.set_takes_trainees(
+            volunteer_id=_vid(actor),
+            place_kind=place_kind,
+            group_id=group_id,
+            takes_trainees=payload.takes_trainees,
+            own_volunteer_id=_vid(actor),
+        )
+    except qualification_errors.QualificationNotFoundError as exc:
+        raise NotFoundError("Qualification", group_id) from exc
+    return OwnQualificationOut.model_validate(saved)

@@ -192,7 +192,14 @@ class ShiftsRepository(SqlAlchemyRepository):
             return []
         q = volunteer_qualifications
         return await self.fetch_all_mappings(
-            select(q.c.volunteer_id, q.c.group_id, q.c.place_kind, q.c.status, q.c.created_at).where(
+            select(
+                q.c.volunteer_id,
+                q.c.group_id,
+                q.c.place_kind,
+                q.c.status,
+                q.c.takes_trainees,
+                q.c.created_at,
+            ).where(
                 q.c.volunteer_id.in_(volunteer_ids), q.c.group_id.in_(group_ids)
             )
         )

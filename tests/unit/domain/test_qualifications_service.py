@@ -62,6 +62,21 @@ class FakeQualificationsRepository:
     async def delete_qualification(self, *, volunteer_id, group_id, place_kind):
         return self.rows.pop((volunteer_id, group_id, place_kind), None) is not None
 
+    async def set_takes_trainees(
+        self, *, volunteer_id, group_id, place_kind, takes_trainees, set_by
+    ):
+        key = (volunteer_id, group_id, place_kind)
+        if key not in self.rows:
+            return None
+        old = self.rows[key]
+        self.rows[key] = Qualification(
+            old.qualification_id, volunteer_id, group_id, place_kind, old.status, takes_trainees
+        )
+        return self.rows[key]
+
+    async def volunteer_qualifications(self, volunteer_id):
+        return [q for q in self.rows.values() if q.volunteer_id == volunteer_id]
+
 
 def _group_admin(repository: FakeQualificationsRepository, *group_ids: int) -> Actor:
     actor = Actor(auth_user_id=uuid4(), is_admin=False)
@@ -204,3 +219,51 @@ def test_database_checks_match_the_migration() -> None:
         ),
         "volunteer_qualifications_status_valid": "status IN ('in_training', 'approved')",
     }
+
+
+async def test_a_volunteer_turns_training_off_for_themselves_and_a_leader_may_too() -> None:
+    repository = FakeQualificationsRepository()
+    service = QualificationsService(repository)
+    admin = Actor(auth_user_id=uuid4(), is_admin=True)
+    await service.set_qualification(
+        volunteer_id=10, place_kind=PlaceKind.SKIFTLEDER, group_id=STJERNESALEN,
+        status=QualificationStatus.APPROVED, actor=admin,
+    )
+    saved = await service.set_takes_trainees(
+        volunteer_id=10, place_kind=PlaceKind.SKIFTLEDER, group_id=STJERNESALEN,
+        takes_trainees=False, own_volunteer_id=10,
+    )
+    assert saved.takes_trainees is False
+    with pytest.raises(NotPermittedError):
+        await service.set_takes_trainees(
+            volunteer_id=10, place_kind=PlaceKind.SKIFTLEDER, group_id=STJERNESALEN,
+            takes_trainees=True, own_volunteer_id=11,
+        )
+    leader = _group_admin(repository, SKJENKE)
+    saved = await service.set_takes_trainees(
+        volunteer_id=10, place_kind=PlaceKind.SKIFTLEDER, group_id=STJERNESALEN,
+        takes_trainees=True, actor=leader,
+    )
+    assert saved.takes_trainees is True
+    with pytest.raises(QualificationNotFoundError):
+        await service.set_takes_trainees(
+            volunteer_id=10, place_kind=PlaceKind.KOKK, group_id=STJERNESALEN,
+            takes_trainees=False, actor=leader,
+        )
+
+
+async def test_training_is_set_on_the_qualification_that_counts_in_the_bar() -> None:
+    repository = FakeQualificationsRepository()
+    service = QualificationsService(repository)
+    admin = Actor(auth_user_id=uuid4(), is_admin=True)
+    await service.set_qualification(
+        volunteer_id=10, place_kind=PlaceKind.SKIFTLEDER, group_id=SKJENKE,
+        status=QualificationStatus.APPROVED, actor=admin,
+    )
+    # Asked from Stjernesalen's board: the row on Skjenkegruppen above it changes.
+    saved = await service.set_takes_trainees(
+        volunteer_id=10, place_kind=PlaceKind.SKIFTLEDER, group_id=STJERNESALEN,
+        takes_trainees=False, actor=admin,
+    )
+    assert saved.group_id == SKJENKE
+    assert repository.rows[(10, SKJENKE, PlaceKind.SKIFTLEDER)].takes_trainees is False

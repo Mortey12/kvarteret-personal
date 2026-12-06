@@ -267,7 +267,8 @@ class ShiftsService:
                     placement_views.append(self._placement_view(facts, shift, p, now))
                     status = facts.qualification(p["volunteer_id"], shift, kind)
                     if not p["absent"] and status is not None:
-                        holders.append(Holder(kind, status))
+                        approved, trains = facts.approved_and_trains(p["volunteer_id"], shift)
+                        holders.append(Holder(kind, status, approved, trains))
                 places.append(PlaceView(place_id, kind, place["position"], placement_views))
             views.append(
                 ShiftView(
@@ -451,6 +452,10 @@ class ShiftsService:
                         facts.missing_courses(
                             volunteer_id, {"group_id": group_id, "starts_at": starts}
                         )
+                    ),
+                    trains=sorted(
+                        facts.approved_and_trains(volunteer_id, {"group_id": group_id})[1],
+                        key=lambda kind: kind.value,
                     ),
                 )
             )
@@ -1055,10 +1060,12 @@ class ShiftsService:
         """Who the engine suggests for the week's free places. Nothing is placed: the leader
         accepts or discards each suggestion.
 
-        A pair is offered only when the rules allow it without a red warning, and only to
-        volunteers who answered want or can. Nobody gets more than one shift that week, counting
-        what they already have, or two the same day. People on trial are left out: a leader picks
-        their trial shift.
+        Training shifts come first: someone in training is suggested together with someone who
+        takes trainees for their place kind. Then the engine fills the rest. A suggestion is
+        offered only when the rules allow it without a red warning, and only to volunteers who
+        answered want or can. Nobody gets more than one shift that week, counting what they
+        already have. Only the bar's own people are suggested, never people from other bars.
+        People on trial are left out: a leader picks their trial shift.
         """
         await self._require_leader(actor, group_id)
         await self._require_enabled(group_id)
@@ -1097,10 +1104,121 @@ class ShiftsService:
             for p in facts.nearby
             if not p["absent"] and week_starts <= p["starts_at"] < week_ends
         )
+        def answer_for(volunteer_id: int, shift: Row) -> WishAnswer | None:
+            answer = None if facts.week_off(volunteer_id, shift) else facts.wish(volunteer_id, shift)
+            return answer if answer in (WishAnswer.WANT, WishAnswer.CAN) else None
+
+        def fits(place_id: int, volunteer_id: int) -> bool:
+            check = check_placement(
+                facts.placement_facts(
+                    place_id=place_id, volunteer_id=volunteer_id, by_leader=True, now=now
+                )
+            )
+            return not check.refusals and not any(
+                severity(w) is Severity.PROBLEM for w in check.warnings
+            )
+
+        def free_this_week(volunteer_id: int) -> bool:
+            return this_week[volunteer_id] == 0 and volunteer_id not in taken
+
+        def order(shift: Row) -> Callable[[int], tuple[int, int, int]]:
+            # want before can, then fewer shifts so far, then a stable order
+            return lambda v: (answer_for(v, shift) is not WishAnswer.WANT, so_far[v], v)
+
+        def suggest(place_id: int, volunteer_id: int, shift: Row, role: str | None) -> None:
+            answer = answer_for(volunteer_id, shift)
+            assert answer is not None
+            result.append(
+                Suggestion(place_id, shift["id"], volunteer_id, answer, so_far[volunteer_id], role)
+            )
+            taken.add(volunteer_id)
+            filled.add(place_id)
+
+        result: list[Suggestion] = []
+        taken: set[int] = set()
+        filled: set[int] = set()
+
+        # 1. Training shifts first: a leader has put these people in training on purpose. A
+        # trainee goes on a free place of their kind only together with someone who takes
+        # trainees for that kind: already on the shift, or suggested on another free place of it
+        # (for a skiftleder in training, an ordinary place). Never a trainee alone.
+        for shift in sorted(open_shifts.values(), key=lambda row: row["starts_at"]):
+            here = [pid for pid, place in free if place["shift_id"] == shift["id"]]
+            holders = [
+                p["volunteer_id"]
+                for p in facts.placements
+                if p["shift_id"] == shift["id"] and not p["absent"]
+            ]
+            trained: set[PlaceKind] = set()
+            for holder in holders:
+                trained |= facts.approved_and_trains(holder, shift)[1]
+            for kind in (PlaceKind.SKIFTLEDER, PlaceKind.SKJENKER, PlaceKind.KOKK):
+                kind_places = [
+                    pid for pid in here if facts.places[pid]["place_kind"] == kind.value
+                ]
+                trainees = sorted(
+                    (
+                        v
+                        for v in candidates
+                        if free_this_week(v)
+                        and answer_for(v, shift)
+                        and facts.qualification(v, shift, kind) is QualificationStatus.IN_TRAINING
+                    ),
+                    key=order(shift),
+                )
+                for trainee in trainees:
+                    trainee_place = next(
+                        (pid for pid in kind_places if pid not in filled and fits(pid, trainee)),
+                        None,
+                    )
+                    if trainee_place is None:
+                        continue
+                    if kind in trained:
+                        suggest(trainee_place, trainee, shift, "trainee")
+                        break
+                    trainer_places = sorted(
+                        (
+                            pid
+                            for pid in here
+                            if pid not in filled
+                            and pid != trainee_place
+                            and not (
+                                kind is PlaceKind.SKIFTLEDER
+                                and facts.places[pid]["place_kind"] == kind.value
+                            )
+                        ),
+                        # A new member is best trained by the skiftleder of the shift.
+                        key=lambda pid: facts.places[pid]["place_kind"]
+                        != PlaceKind.SKIFTLEDER.value,
+                    )
+                    pair = next(
+                        (
+                            (trainer, pid)
+                            for trainer in sorted(candidates, key=order(shift))
+                            if trainer != trainee
+                            and free_this_week(trainer)
+                            and answer_for(trainer, shift)
+                            and kind in facts.approved_and_trains(trainer, shift)[1]
+                            for pid in trainer_places
+                            if fits(pid, trainer)
+                        ),
+                        None,
+                    )
+                    if pair is None:
+                        continue
+                    suggest(trainee_place, trainee, shift, "trainee")
+                    suggest(pair[1], pair[0], shift, "trainer")
+                    trained |= facts.approved_and_trains(pair[0], shift)[1]
+                    break
+
+        # 2. The other free places, by the engine. People in training get their place kind only
+        # through a training pair above.
         places: list[EnginePlace] = []
         allowed: set[tuple[int, int]] = set()
         wishes: dict[tuple[int, int], Preference] = {}
         for place_id, place in free:
+            if place_id in filled:
+                continue
             shift = open_shifts[place["shift_id"]]
             kind = PlaceKind(place["place_kind"])
             places.append(
@@ -1112,36 +1230,23 @@ class ShiftsService:
                 )
             )
             for volunteer_id in candidates:
-                answer = None if facts.week_off(volunteer_id, shift) else facts.wish(volunteer_id, shift)
-                if answer not in (WishAnswer.WANT, WishAnswer.CAN):
+                answer = answer_for(volunteer_id, shift)
+                if answer is None or volunteer_id in taken:
                     continue
-                # A training shift as skiftleder is set up by a leader, with an approved
-                # skiftleder beside them; the engine never suggests one.
-                if kind is PlaceKind.SKIFTLEDER and (
-                    facts.qualification(volunteer_id, shift, kind)
-                    is QualificationStatus.IN_TRAINING
-                ):
+                if facts.qualification(volunteer_id, shift, kind) is QualificationStatus.IN_TRAINING:
                     continue
-                check = check_placement(
-                    facts.placement_facts(
-                        place_id=place_id, volunteer_id=volunteer_id, by_leader=True, now=now
-                    )
-                )
-                if check.refusals or any(
-                    severity(w) is Severity.PROBLEM for w in check.warnings
-                ):
+                if not fits(place_id, volunteer_id):
                     continue
                 allowed.add((place_id, volunteer_id))
                 wishes[(shift["id"], volunteer_id)] = Preference(answer.value)
         volunteers = [
             EngineVolunteer(
                 volunteer_id,
-                capacity=max(0, 1 - this_week[volunteer_id]),
+                capacity=1 if free_this_week(volunteer_id) else 0,
                 shifts_so_far=so_far[volunteer_id],
             )
             for volunteer_id in candidates
         ]
-        result = []
         for place_id, volunteer_id in solve_placements(places, volunteers, allowed, wishes):
             shift_id = facts.places[place_id]["shift_id"]
             result.append(
@@ -1153,7 +1258,7 @@ class ShiftsService:
                     so_far[volunteer_id],
                 )
             )
-        return result
+        return sorted(result, key=lambda suggestion: suggestion.place_id)
 
     # Setting up
 

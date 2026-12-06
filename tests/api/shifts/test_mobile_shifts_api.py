@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from app.dependencies import get_shifts_service
+from app.dependencies import get_qualifications_service, get_shifts_service
 from app.domain.qualifications.tables import PlaceKind
 from app.domain.shifts.errors import (
     MultipleShiftsInWeekWarning,
@@ -63,6 +63,10 @@ def api():
         }
     )
     app.dependency_overrides[get_shifts_service] = lambda: service
+    qualifications = SimpleNamespace(
+        list_own_qualifications=AsyncMock(), set_takes_trainees=AsyncMock()
+    )
+    app.dependency_overrides[get_qualifications_service] = lambda: qualifications
     sessions = app.state.container.mobile_card_service.sessions
     client = TestClient(app)
     client.headers["Authorization"] = f"Bearer {sessions.build_token({'person_id': VOLUNTEER})}"
@@ -71,6 +75,7 @@ def api():
         service=service,
         sessions=sessions,
         mobile_card=app.state.container.mobile_card_service,
+        qualifications=qualifications,
     )
 
 
@@ -267,3 +272,20 @@ def test_a_renewed_session_comes_back_in_a_header(api, monkeypatch):
     api.service.get_volunteer_access.return_value = []
     response = api.client.get(f"{BASE}/groups")
     assert response.headers["X-Mobile-Card-Session-Token"] == "fresh-token"
+
+
+def test_a_volunteer_turns_training_shifts_off_for_themselves(api):
+    row = SimpleNamespace(
+        group_id=1, place_kind=PlaceKind.SKIFTLEDER, status="approved", takes_trainees=True
+    )
+    api.qualifications.list_own_qualifications.return_value = [row]
+    assert api.client.get(f"{BASE}/qualifications").json()[0]["takes_trainees"] is True
+    api.qualifications.set_takes_trainees.return_value = SimpleNamespace(
+        group_id=1, place_kind=PlaceKind.SKIFTLEDER, status="approved", takes_trainees=False
+    )
+    response = api.client.put(
+        f"{BASE}/qualifications/1/skiftleder/takes-trainees", json={"takes_trainees": False}
+    )
+    assert response.json()["takes_trainees"] is False
+    call = api.qualifications.set_takes_trainees.await_args.kwargs
+    assert call["volunteer_id"] == VOLUNTEER and call["own_volunteer_id"] == VOLUNTEER

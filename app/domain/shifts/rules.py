@@ -15,6 +15,7 @@ from app.domain.shifts.errors import (
     MultipleShiftsInWeekWarning,
     MultipleShiftsOnDayWarning,
     NoApprovedVolunteerOnShiftWarning,
+    NoTrainerOnShiftWarning,
     NotInPoolError,
     NotPermittedError,
     NotQualifiedError,
@@ -227,21 +228,49 @@ def _semester_index(code: int) -> int:
 
 @dataclass(frozen=True, slots=True)
 class Holder:
+    """Someone on a shift: the place they hold and their status for it, the place kinds they are
+    approved for, and the place kinds they take training shifts for."""
+
     place_kind: PlaceKind
     status: QualificationStatus
+    approved: frozenset[PlaceKind] = frozenset()
+    trains: frozenset[PlaceKind] = frozenset()
+
+    def approved_for(self, kind: PlaceKind) -> bool:
+        return kind in self.approved or (
+            kind is self.place_kind and self.status is QualificationStatus.APPROVED
+        )
 
 
 def shift_warnings(shift_id: int, holders: list[Holder]) -> list[ShiftWarning]:
-    """Warnings about who is on a shift, from the places that are held."""
+    """Warnings about who is on a shift, from the places that are held.
+
+    A skiftleder in training holds the skiftleder place, and the approved skiftleder who trains
+    them holds an ordinary place; so the warning clears with an approved skiftleder anywhere on
+    the shift. Anyone in training or on trial needs someone on the shift who takes training
+    shifts for their place kind.
+    """
     if not holders:
         return []
     warnings: list[ShiftWarning] = []
-    skiftledere = [h for h in holders if h.place_kind is PlaceKind.SKIFTLEDER]
-    approved_skiftleder = any(h.status is QualificationStatus.APPROVED for h in skiftledere)
-    if skiftledere and not approved_skiftleder:
+    sl = PlaceKind.SKIFTLEDER
+    trainee_skiftleder = any(
+        h.place_kind is sl and h.status is QualificationStatus.IN_TRAINING for h in holders
+    )
+    no_approved_skiftleder = not any(h.approved_for(sl) for h in holders)
+    if trainee_skiftleder and no_approved_skiftleder:
         warnings.append(SkiftlederInTrainingWarning(shift_id))
     if all(h.status is QualificationStatus.IN_TRAINING for h in holders):
         warnings.append(NoApprovedVolunteerOnShiftWarning(shift_id))
+    in_training = sorted(
+        {h.place_kind for h in holders if h.status is QualificationStatus.IN_TRAINING},
+        key=lambda kind: kind.value,
+    )
+    for kind in in_training:
+        if kind is sl and no_approved_skiftleder:
+            continue  # already said: there is no approved skiftleder at all
+        if not any(kind in h.trains for h in holders):
+            warnings.append(NoTrainerOnShiftWarning(shift_id, kind.value))
     return warnings
 
 

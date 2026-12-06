@@ -15,6 +15,7 @@ from app.domain.shifts.errors import (
     MultipleShiftsInWeekWarning,
     MultipleShiftsOnDayWarning,
     NoApprovedVolunteerOnShiftWarning,
+    NoTrainerOnShiftWarning,
     NotInPoolError,
     NotQualifiedError,
     NotQualifiedWarning,
@@ -169,16 +170,49 @@ def test_shift_warnings() -> None:
     approved = QualificationStatus.APPROVED
     training = QualificationStatus.IN_TRAINING
     skiftleder, skjenker = PlaceKind.SKIFTLEDER, PlaceKind.SKJENKER
+    # An approved skiftleder who takes trainees for both.
+    trainer = frozenset({skiftleder, skjenker})
 
     assert shift_warnings(1, []) == []
-    assert shift_warnings(1, [Holder(skiftleder, approved), Holder(skjenker, training)]) == []
+    assert shift_warnings(
+        1, [Holder(skiftleder, approved, trainer, trainer), Holder(skjenker, training)]
+    ) == []
     assert shift_warnings(1, [Holder(skiftleder, training), Holder(skjenker, approved)]) == [
         SkiftlederInTrainingWarning(1)
     ]
-    assert shift_warnings(1, [Holder(skiftleder, training), Holder(skiftleder, approved)]) == []
     assert shift_warnings(1, [Holder(skjenker, training), Holder(skjenker, training)]) == [
-        NoApprovedVolunteerOnShiftWarning(1)
+        NoApprovedVolunteerOnShiftWarning(1),
+        NoTrainerOnShiftWarning(1, "skjenker"),
     ]
+
+
+def test_the_skiftleder_who_trains_a_skiftleder_holds_an_ordinary_place() -> None:
+    approved = QualificationStatus.APPROVED
+    training = QualificationStatus.IN_TRAINING
+    skiftleder, skjenker = PlaceKind.SKIFTLEDER, PlaceKind.SKJENKER
+    both = frozenset({skiftleder, skjenker})
+
+    trainee = Holder(skiftleder, training)
+    # The trainer on a skjenker place is an approved skiftleder who takes trainees: no warning.
+    assert shift_warnings(1, [trainee, Holder(skjenker, approved, both, both)]) == []
+    # An approved skiftleder who does not take trainees: the shift has no trainer.
+    reluctant = Holder(skjenker, approved, both, frozenset({skjenker}))
+    assert shift_warnings(1, [trainee, reluctant]) == [NoTrainerOnShiftWarning(1, "skiftleder")]
+
+
+def test_a_new_member_needs_someone_who_trains_new_members() -> None:
+    approved = QualificationStatus.APPROVED
+    training = QualificationStatus.IN_TRAINING
+    skiftleder, skjenker = PlaceKind.SKIFTLEDER, PlaceKind.SKJENKER
+    both = frozenset({skiftleder, skjenker})
+
+    new_member = Holder(skjenker, training)
+    # This skiftleder trains skiftledere but not new members.
+    only_skiftledere = Holder(skiftleder, approved, both, frozenset({skiftleder}))
+    assert shift_warnings(1, [only_skiftledere, new_member]) == [
+        NoTrainerOnShiftWarning(1, "skjenker")
+    ]
+    assert shift_warnings(1, [Holder(skiftleder, approved, both, both), new_member]) == []
 
 
 def test_age_on() -> None:
@@ -400,9 +434,9 @@ def test_severity_marks_what_stops_a_shift_as_a_problem() -> None:
     assert severity(PrerequisiteOverriddenWarning(1, 10, 5)) is Severity.PROBLEM
 
 
-def test_every_warning_is_one_of_the_eleven() -> None:
+def test_every_warning_is_one_of_the_twelve() -> None:
     # A new warning must be added to ShiftWarning, and given a severity, on purpose.
-    assert len(get_args(ShiftWarning)) == 11
+    assert len(get_args(ShiftWarning)) == 12
 
 
 def test_a_leader_placing_someone_who_said_cannot_is_warned() -> None:

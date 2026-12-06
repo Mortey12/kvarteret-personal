@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.repository import SqlAlchemyRepository
@@ -66,16 +66,67 @@ class QualificationsRepository(SqlAlchemyRepository):
                 constraint="volunteer_qualifications_volunteer_group_kind_key",
                 set_={"status": status.value, "set_by": set_by, "updated_at": func.now()},
             )
-            .returning(table.c.id)
+            .returning(table.c.id, table.c.takes_trainees)
         )
-        qualification_id = await self.fetch_scalar(stmt)
+        row = await self.fetch_first_mapping(stmt)
+        assert row is not None
         return Qualification(
-            qualification_id=qualification_id,
+            qualification_id=row["id"],
             volunteer_id=volunteer_id,
             group_id=group_id,
             place_kind=place_kind,
             status=status,
+            takes_trainees=row["takes_trainees"],
         )
+
+    async def set_takes_trainees(
+        self,
+        *,
+        volunteer_id: int,
+        group_id: int,
+        place_kind: PlaceKind,
+        takes_trainees: bool,
+        set_by: UUID | None,
+    ) -> Qualification | None:
+        table = volunteer_qualifications
+        stmt = (
+            update(table)
+            .where(
+                (table.c.volunteer_id == volunteer_id)
+                & (table.c.group_id == group_id)
+                & (table.c.place_kind == place_kind.value)
+            )
+            .values(takes_trainees=takes_trainees, set_by=set_by, updated_at=func.now())
+            .returning(table.c.id, table.c.status)
+        )
+        row = await self.fetch_first_mapping(stmt)
+        if row is None:
+            return None
+        return Qualification(
+            qualification_id=row["id"],
+            volunteer_id=volunteer_id,
+            group_id=group_id,
+            place_kind=place_kind,
+            status=QualificationStatus(row["status"]),
+            takes_trainees=takes_trainees,
+        )
+
+    async def volunteer_qualifications(self, volunteer_id: int) -> list[Qualification]:
+        table = volunteer_qualifications
+        rows = await self.fetch_all_mappings(
+            select(table).where(table.c.volunteer_id == volunteer_id).order_by(table.c.id)
+        )
+        return [
+            Qualification(
+                qualification_id=r["id"],
+                volunteer_id=r["volunteer_id"],
+                group_id=r["group_id"],
+                place_kind=PlaceKind(r["place_kind"]),
+                status=QualificationStatus(r["status"]),
+                takes_trainees=r["takes_trainees"],
+            )
+            for r in rows
+        ]
 
     async def delete_qualification(
         self, *, volunteer_id: int, group_id: int, place_kind: PlaceKind

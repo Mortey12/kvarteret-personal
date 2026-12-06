@@ -8,6 +8,7 @@ from enum import StrEnum
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    true,
 )
 from sqlalchemy.dialects.postgresql import UUID
 
@@ -59,6 +61,10 @@ volunteer_qualifications = Table(
     ),
     Column("place_kind", Text, nullable=False),
     Column("status", Text, nullable=False),
+    # Whether the volunteer takes training shifts for this place kind: as skiftleder, training a
+    # skiftleder; as skjenker or kokk, training new members. Only counts on approved rows. On
+    # from the start; the volunteer, or a leader for them, turns it off.
+    Column("takes_trainees", Boolean, nullable=False, server_default=true()),
     # Auth user who last set the row.
     Column("set_by", UUID(as_uuid=True)),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),

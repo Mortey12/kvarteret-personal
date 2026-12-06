@@ -225,6 +225,31 @@ class Facts:
             found.append(QualificationStatus.IN_TRAINING)
         return max(found, key=_STATUS_RANK.__getitem__, default=None)
 
+    def approved_and_trains(
+        self, volunteer_id: int, shift: Row
+    ) -> tuple[frozenset[PlaceKind], frozenset[PlaceKind]]:
+        """The place kinds the volunteer is approved for in the shift's group or above, and those
+        of them they take training shifts for.
+
+        Only approved skiftledere train new skjenkere: the choice is kept on the skjenker
+        qualification, but counts only for someone who is also an approved skiftleder.
+        """
+        chain = set(ancestors(shift["group_id"], self.tree))
+        approved: set[PlaceKind] = set()
+        trains: set[PlaceKind] = set()
+        for row in self.qualifications:
+            if row["volunteer_id"] != volunteer_id or row["group_id"] not in chain:
+                continue
+            if row["status"] != QualificationStatus.APPROVED.value:
+                continue
+            kind = PlaceKind(row["place_kind"])
+            approved.add(kind)
+            if row.get("takes_trainees", True):
+                trains.add(kind)
+        if PlaceKind.SKIFTLEDER not in approved:
+            trains.discard(PlaceKind.SKJENKER)
+        return frozenset(approved), frozenset(trains)
+
     def missing_courses(self, volunteer_id: int, shift: Row) -> tuple[MissingCourse, ...]:
         semester = semester_of(oslo_day(shift["starts_at"]))
         valid = {

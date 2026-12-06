@@ -1,4 +1,4 @@
-"""The 20 errors and 11 named warnings from the overview.
+"""The 20 errors and 12 named warnings from the overview.
 
 Errors carry data and an English message for the log, never text for the user. The API turns
 the error type into a status code and text. Warnings are returned with a result, never raised.
@@ -156,6 +156,15 @@ class NoApprovedVolunteerOnShiftWarning:
 
 
 @dataclass(frozen=True, slots=True)
+class NoTrainerOnShiftWarning:
+    """Someone in training or on trial is on the shift, and nobody on it takes training shifts
+    for that place kind. Clears when someone who does is placed on the shift."""
+
+    shift_id: int
+    place_kind: str
+
+
+@dataclass(frozen=True, slots=True)
 class MultipleShiftsInWeekWarning:
     """The volunteer has more than one shift that week."""
 
@@ -239,6 +248,7 @@ ShiftWarning = (
     PrerequisiteOverriddenWarning
     | SkiftlederInTrainingWarning
     | NoApprovedVolunteerOnShiftWarning
+    | NoTrainerOnShiftWarning
     | MultipleShiftsInWeekWarning
     | MultipleShiftsOnDayWarning
     | ShiftUncoveredWarning

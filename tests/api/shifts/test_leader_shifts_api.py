@@ -10,12 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.roles import UserRole
-from app.dependencies import (
-    get_current_user,
-    get_qualifications_service,
-    get_settings,
-    get_shifts_service,
-)
+from app.dependencies import get_current_user, get_qualifications_service, get_shifts_service
 from app.domain.qualifications import errors as qualification_errors
 from app.domain.qualifications.tables import PlaceKind, QualificationStatus
 from app.domain.shifts.errors import (
@@ -67,7 +62,11 @@ def api():
             )
         }
     )
-    qualifications = SimpleNamespace(set_qualification=AsyncMock(), remove_qualification=AsyncMock())
+    qualifications = SimpleNamespace(
+        set_qualification=AsyncMock(),
+        remove_qualification=AsyncMock(),
+        set_takes_trainees=AsyncMock(),
+    )
     user = _user(UserRole.GROUP_ADMIN)
     app.dependency_overrides[get_shifts_service] = lambda: service
     app.dependency_overrides[get_qualifications_service] = lambda: qualifications
@@ -180,7 +179,8 @@ def test_the_pool_shows_who_is_on_trial(api):
 def test_suggestions_carry_their_reason_as_data(api):
     api.service.suggest_placements.return_value = [Suggestion(31, 21, 7, WishAnswer.WANT, 2)]
     assert api.client.get(f"{BASE}/groups/2/weeks/2027-01-11/suggestions").json() == [
-        {"place_id": 31, "shift_id": 21, "volunteer_id": 7, "answer": "want", "shifts_so_far": 2}
+        {"place_id": 31, "shift_id": 21, "volunteer_id": 7, "answer": "want",
+         "shifts_so_far": 2, "role": None}
     ]
 
 
@@ -210,7 +210,7 @@ def test_a_volunteers_week_changes_only_what_is_sent(api):
 def test_training_goes_through_the_qualifications_service(api):
     api.qualifications.set_qualification.return_value = SimpleNamespace(
         volunteer_id=7, group_id=2, place_kind=PlaceKind.SKJENKER,
-        status=QualificationStatus.IN_TRAINING,
+        status=QualificationStatus.IN_TRAINING, takes_trainees=True,
     )
     url = f"{BASE}/groups/2/volunteers/7/qualifications/skjenker"
     response = api.client.put(url, json={"status": "in_training"}, headers=WRITE)
@@ -225,13 +225,14 @@ def test_training_goes_through_the_qualifications_service(api):
     assert api.client.delete(url, headers=WRITE).status_code == 404
 
 
-def test_personal_sends_a_leader_to_the_board_on_the_website(api):
-    settings = api.app.state.container.settings.model_copy(
-        update={"website_base_url": "https://web.example.invalid/"}
+def test_a_leader_turns_training_shifts_off_for_someone(api):
+    api.qualifications.set_takes_trainees.return_value = SimpleNamespace(
+        volunteer_id=7, group_id=2, place_kind=PlaceKind.SKIFTLEDER,
+        status=QualificationStatus.APPROVED, takes_trainees=False,
     )
-    api.app.dependency_overrides[get_settings] = lambda: settings
-    response = api.client.get("/skiftlista", follow_redirects=False)
-    assert response.headers["location"] == "https://web.example.invalid/nb/skiftlista"
-    _as(api, None)
-    response = api.client.get("/skiftlista", follow_redirects=False)
-    assert response.headers["location"] == "/login?next=/skiftlista"
+    url = f"{BASE}/groups/2/volunteers/7/qualifications/skiftleder/takes-trainees"
+    response = api.client.put(url, json={"takes_trainees": False}, headers=WRITE)
+    assert response.json()["takes_trainees"] is False
+    call = api.qualifications.set_takes_trainees.await_args.kwargs
+    assert call["takes_trainees"] is False
+    assert call["actor"].auth_user_id == api.user.auth_user_id

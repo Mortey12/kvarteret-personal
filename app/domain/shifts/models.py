@@ -154,6 +154,8 @@ class PoolMember:
     # Required courses for the group they have no valid completion of this week. A leader may
     # place them anyway only where the course allows it.
     missing_courses: list[MissingCourse] = field(default_factory=list)
+    # The place kinds they are approved for and take training shifts for.
+    trains: list[PlaceKind] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +175,8 @@ class Suggestion:
     volunteer_id: int
     answer: WishAnswer
     shifts_so_far: int
+    # "trainee" or "trainer" on a training shift, otherwise None.
+    role: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

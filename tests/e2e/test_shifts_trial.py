@@ -16,6 +16,7 @@ from app.domain.shifts.errors import (
     ConfirmationRequiredError,
     NotPermittedError,
     NotQualifiedError,
+    NoTrainerOnShiftWarning,
     PrerequisiteOverriddenWarning,
     WeekPublishedError,
 )
@@ -27,6 +28,7 @@ from tests.e2e.test_shifts_service import (
     EVEN,
     KARI,
     OLA,
+    SARA,
     STJERNESALEN,
     WEEK,
     _places,
@@ -164,16 +166,86 @@ async def _kari_is_skiftleder_in_training() -> None:
     """))
 
 
-async def test_suggestions_never_put_a_skiftleder_in_training_on_a_skiftleder_place() -> None:
+async def _qualify(sql: str) -> None:
+    db = current_session()
+    assert db is not None
+    await db.execute(text(sql))
+
+
+async def test_a_skiftleder_in_training_is_suggested_with_a_trainer_on_an_ordinary_place() -> None:
     service = _service()
     await _setup_stjernesalen(service)
     await _kari_is_skiftleder_in_training()
+    # Even trains skiftledere: an approved skiftleder, who is also a skjenker.
+    await _qualify(
+        "INSERT INTO public.volunteer_qualifications (volunteer_id, group_id, place_kind, status)"
+        " VALUES (12, 1, 'skjenker', 'approved')"
+    )
     places = await _places(service)
-    await service.set_wishes(KARI, [(places["shift"], WishAnswer.WANT)], _volunteer(KARI))
+    for volunteer in (KARI, EVEN):
+        await service.set_wishes(volunteer, [(places["shift"], WishAnswer.CAN)], _volunteer(volunteer))
 
     suggestions = await service.suggest_placements(STJERNESALEN, WEEK, ADMIN)
 
+    by_volunteer = {s.volunteer_id: s for s in suggestions}
+    assert by_volunteer[KARI].place_id == places["skiftleder"]
+    assert by_volunteer[KARI].role == "trainee"
+    assert by_volunteer[EVEN].place_id in {places["skjenker1"], places["skjenker2"]}
+    assert by_volunteer[EVEN].role == "trainer"
+
+
+async def test_no_training_shift_without_someone_who_takes_trainees() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    await _kari_is_skiftleder_in_training()
+    await _qualify(
+        "INSERT INTO public.volunteer_qualifications (volunteer_id, group_id, place_kind, status)"
+        " VALUES (12, 1, 'skjenker', 'approved')"
+    )
+    # Even does not take skiftleder trainees.
+    await _qualify(
+        "UPDATE public.volunteer_qualifications SET takes_trainees = false"
+        " WHERE volunteer_id = 12 AND place_kind = 'skiftleder'"
+    )
+    places = await _places(service)
+    for volunteer in (KARI, EVEN):
+        await service.set_wishes(volunteer, [(places["shift"], WishAnswer.CAN)], _volunteer(volunteer))
+
+    suggestions = await service.suggest_placements(STJERNESALEN, WEEK, ADMIN)
+
+    # Kari may still get an ordinary skjenker place, but never the skiftleder place.
     assert (places["skiftleder"], KARI) not in {(s.place_id, s.volunteer_id) for s in suggestions}
+    assert all(s.role is None for s in suggestions)
+
+    # Placed by hand anyway, the board says nobody on the shift takes skiftleder trainees.
+    await service.place_volunteer(places["skiftleder"], KARI, ADMIN)
+    await service.place_volunteer(places["skjenker1"], EVEN, ADMIN)
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    assert NoTrainerOnShiftWarning(places["shift"], "skiftleder") in week.shifts[0].warnings
+
+
+async def test_only_an_approved_skiftleder_trains_new_skjenkere() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+
+    # Sara is a new skjenker in training; Kari is an approved skjenker but not a skiftleder.
+    await service.place_volunteer(places["skjenker1"], SARA, ADMIN, override=True)
+    await service.place_volunteer(places["skjenker2"], KARI, ADMIN)
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    assert NoTrainerOnShiftWarning(places["shift"], "skjenker") in week.shifts[0].warnings
+
+    # Even is an approved skiftleder and skjenker, and trains new members.
+    await _qualify(
+        "INSERT INTO public.volunteer_qualifications (volunteer_id, group_id, place_kind, status)"
+        " VALUES (12, 1, 'skjenker', 'approved')"
+    )
+    await service.place_volunteer(places["skiftleder"], EVEN, ADMIN)
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    assert NoTrainerOnShiftWarning(places["shift"], "skjenker") not in week.shifts[0].warnings
+    pool = {m.volunteer_id: m for m in await service.get_pool(STJERNESALEN, WEEK, ADMIN)}
+    assert PlaceKind.SKJENKER not in pool[KARI].trains
+    assert PlaceKind.SKJENKER in pool[EVEN].trains
 
 
 async def test_suggestions_never_come_from_other_bars() -> None:

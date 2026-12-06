@@ -23,3 +23,5 @@ class Qualification:
     group_id: int
     place_kind: PlaceKind
     status: QualificationStatus
+    # Takes training shifts for this place kind; only counts when approved.
+    takes_trainees: bool = True

@@ -286,6 +286,9 @@ class PoolMemberOut(_Out):
     trial: TrialOut | None
     # Required courses with no valid completion this week.
     missing_courses: list[MissingCourseOut]
+    # The place kinds they take training shifts for: skiftleder (training skiftledere),
+    # skjenker or kokk (training new members).
+    trains: list[PlaceKind]
 
 
 class SuggestionOut(_Out):
@@ -295,6 +298,8 @@ class SuggestionOut(_Out):
     # Why: their answer, and how many shifts they have had this semester.
     answer: WishAnswer
     shifts_so_far: int
+    # "trainee" or "trainer" on a training shift.
+    role: str | None = None
 
 
 @router.get("/groups", response_model=list[GroupOut], operation_id="listLeaderShiftGroups", responses=_ERRORS)
@@ -894,6 +899,11 @@ class QualificationOut(_Out):
     group_id: int
     place_kind: PlaceKind
     status: QualificationStatus
+    takes_trainees: bool
+
+
+class TakesTraineesIn(_In):
+    takes_trainees: bool
 
 
 @contextmanager
@@ -963,3 +973,30 @@ async def remove_qualification(
             actor=_qualification_actor(actor),
         )
     return _no_content()
+
+
+@router.put(
+    "/groups/{group_id}/volunteers/{volunteer_id}/qualifications/{place_kind}/takes-trainees",
+    response_model=QualificationOut,
+    operation_id="setShiftTakesTrainees",
+    responses=_ERRORS,
+)
+async def set_takes_trainees(
+    actor: Leader,
+    qualifications: Qualifications,
+    group_id: int,
+    volunteer_id: int,
+    place_kind: PlaceKind,
+    payload: TakesTraineesIn,
+) -> QualificationOut:
+    """Whether the volunteer takes training shifts for the place kind, set by a leader for them,
+    for example after a talk. The volunteer can change it in the app."""
+    with _qualification_errors():
+        saved = await qualifications.set_takes_trainees(
+            volunteer_id=volunteer_id,
+            place_kind=place_kind,
+            group_id=group_id,
+            takes_trainees=payload.takes_trainees,
+            actor=_qualification_actor(actor),
+        )
+    return QualificationOut.model_validate(saved)

@@ -2676,6 +2676,33 @@
         "title": "OwnPlacementOut",
         "type": "object"
       },
+      "OwnQualificationOut": {
+        "additionalProperties": false,
+        "properties": {
+          "group_id": {
+            "title": "Group Id",
+            "type": "integer"
+          },
+          "place_kind": {
+            "$ref": "#/components/schemas/PlaceKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/QualificationStatus"
+          },
+          "takes_trainees": {
+            "title": "Takes Trainees",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "group_id",
+          "place_kind",
+          "status",
+          "takes_trainees"
+        ],
+        "title": "OwnQualificationOut",
+        "type": "object"
+      },
       "PlaceIn": {
         "additionalProperties": false,
         "properties": {
@@ -2966,6 +2993,13 @@
             "title": "Training",
             "type": "array"
           },
+          "trains": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceKind"
+            },
+            "title": "Trains",
+            "type": "array"
+          },
           "trial": {
             "anyOf": [
               {
@@ -3018,7 +3052,8 @@
           "week_off",
           "week_note",
           "trial",
-          "missing_courses"
+          "missing_courses",
+          "trains"
         ],
         "title": "PoolMemberOut",
         "type": "object"
@@ -3070,6 +3105,10 @@
           "status": {
             "$ref": "#/components/schemas/QualificationStatus"
           },
+          "takes_trainees": {
+            "title": "Takes Trainees",
+            "type": "boolean"
+          },
           "volunteer_id": {
             "title": "Volunteer Id",
             "type": "integer"
@@ -3079,7 +3118,8 @@
           "volunteer_id",
           "group_id",
           "place_kind",
-          "status"
+          "status",
+          "takes_trainees"
         ],
         "title": "QualificationOut",
         "type": "object"
@@ -3248,6 +3288,17 @@
             "title": "Place Id",
             "type": "integer"
           },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
           "shift_id": {
             "title": "Shift Id",
             "type": "integer"
@@ -3269,6 +3320,20 @@
           "shifts_so_far"
         ],
         "title": "SuggestionOut",
+        "type": "object"
+      },
+      "TakesTraineesIn": {
+        "additionalProperties": false,
+        "properties": {
+          "takes_trainees": {
+            "title": "Takes Trainees",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "takes_trainees"
+        ],
+        "title": "TakesTraineesIn",
         "type": "object"
       },
       "TemplateBody": {
@@ -5682,6 +5747,203 @@
         ]
       }
     },
+    "/api/v1/mobile-card/shifts/qualifications": {
+      "get": {
+        "description": "The volunteer's own qualifications, with whether they take training shifts.",
+        "operationId": "listMyShiftQualifications",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OwnQualificationOut"
+                  },
+                  "title": "Response Listmyshiftqualifications",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired session."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not permitted, or the group is not enabled."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not found, or not visible to the caller."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A rule refuses this; the code says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A value is wrong; data.field says which."
+          }
+        },
+        "summary": "List Qualifications",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/v1/mobile-card/shifts/qualifications/{group_id}/{place_kind}/takes-trainees": {
+      "put": {
+        "description": "Turn training shifts on or off for yourself. On from the start.",
+        "operationId": "setMyShiftTakesTrainees",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "place_kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaceKind"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakesTraineesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnQualificationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired session."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not permitted, or the group is not enabled."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not found, or not visible to the caller."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A rule refuses this; the code says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A value is wrong; data.field says which."
+          }
+        },
+        "summary": "Set Takes Trainees",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
     "/api/v1/mobile-card/shifts/weekday-wishes/{weekday}": {
       "put": {
         "description": "The volunteer's usual answer for a weekday this semester, used where a shift has none.",
@@ -7059,6 +7321,109 @@
           }
         },
         "summary": "Set Qualification",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/v1/shifts/groups/{group_id}/volunteers/{volunteer_id}/qualifications/{place_kind}/takes-trainees": {
+      "put": {
+        "description": "Whether the volunteer takes training shifts for the place kind, set by a leader for them,\nfor example after a talk. The volunteer can change it in the app.",
+        "operationId": "setShiftTakesTrainees",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "volunteer_id",
+            "required": true,
+            "schema": {
+              "title": "Volunteer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "place_kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaceKind"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakesTraineesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualificationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No Personal session."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not permitted, or the group is not enabled."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not found, or not visible to the caller."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A rule refuses this; the code says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A value is wrong; data.field says which."
+          }
+        },
+        "summary": "Set Takes Trainees",
         "tags": [
           "shifts"
         ]
