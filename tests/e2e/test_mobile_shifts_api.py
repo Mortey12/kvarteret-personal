@@ -4,7 +4,7 @@ skjenker place and answers for next week."""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import httpx
 import pytest_asyncio
@@ -124,3 +124,29 @@ async def test_a_volunteer_answers_for_a_draft_week(places, client) -> None:
     assert (await client.put(
         f"{BASE}/weeks/{date(2027, 1, 20).isoformat()}/note", json={"note": "Bare fredag"}
     )).status_code == 204
+
+
+async def test_own_placements_wait_for_the_week_to_be_published(places, client, e2e_engine) -> None:
+    next_week = WEEK + timedelta(days=7)
+    async with AsyncSession(e2e_engine) as session, session.begin():
+        token = set_request_session(session)
+        try:
+            week = await _service().get_week(STJERNESALEN, next_week, ADMIN)
+            draft = week.shifts[0]
+            await _service().place_volunteer(draft.places[1].place_id, KARI, ADMIN)
+        finally:
+            reset_request_session(token)
+
+    # A leader's draft is not the volunteer's shift yet.
+    mine = (await client.get(f"{BASE}/placements")).json()
+    assert draft.shift_id not in [p["shift_id"] for p in mine]
+
+    async with AsyncSession(e2e_engine) as session, session.begin():
+        token = set_request_session(session)
+        try:
+            await _service().publish_week(STJERNESALEN, next_week, ADMIN)
+        finally:
+            reset_request_session(token)
+
+    mine = (await client.get(f"{BASE}/placements")).json()
+    assert draft.shift_id in [p["shift_id"] for p in mine]

@@ -250,7 +250,7 @@ async def list_free_places(
     responses=_ERRORS,
 )
 async def list_placements(actor: Volunteer, service: Service) -> list[OwnPlacementOut]:
-    """The volunteer's shifts that have not ended."""
+    """The volunteer's shifts in published weeks that have not ended."""
     placements = await service.list_placements(_vid(actor), actor)
     return [OwnPlacementOut.model_validate(p) for p in placements]
 

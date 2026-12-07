@@ -4180,7 +4180,7 @@
     },
     "/api/v1/mobile-card/shifts/placements": {
       "get": {
-        "description": "The volunteer's shifts that have not ended.",
+        "description": "The volunteer's shifts in published weeks that have not ended.",
         "operationId": "listMyShiftPlacements",
         "parameters": [
           {
