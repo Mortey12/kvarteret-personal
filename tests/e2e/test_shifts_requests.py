@@ -106,6 +106,26 @@ async def test_own_bar_take_or_ask_and_other_bars_ask() -> None:
     assert pool[OLA].wishes[places["shift"]] is WishAnswer.WANT
 
 
+async def test_a_wish_from_the_planning_is_not_a_request() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+    # Kari wants the shift while the week is planned, and is not placed on it.
+    await service.set_wishes(KARI, [(places["shift"], WishAnswer.WANT)], _volunteer(KARI))
+    await service.publish_week(STJERNESALEN, WEEK, ADMIN)
+
+    # Her wish is not a request waiting for an answer: she can take the place herself.
+    kari = {p.place_kind: p for p in await service.list_free_places(KARI, WEEK, FRIDAY, _volunteer(KARI))}
+    assert (kari[PlaceKind.SKJENKER].action, kari[PlaceKind.SKJENKER].requested) == ("take", False)
+    assert (await service.get_week(STJERNESALEN, WEEK, ADMIN)).shifts[0].requested_by == []
+
+    # Asking after publishing is a request, in the app and on the leader page alike.
+    await service.set_wishes(KARI, [(places["shift"], WishAnswer.WANT)], _volunteer(KARI))
+    kari = {p.place_kind: p for p in await service.list_free_places(KARI, WEEK, FRIDAY, _volunteer(KARI))}
+    assert kari[PlaceKind.SKIFTLEDER].requested is True
+    assert (await service.get_week(STJERNESALEN, WEEK, ADMIN)).shifts[0].requested_by == [KARI]
+
+
 async def test_nobody_asks_for_another_bar_in_a_draft_week() -> None:
     service = _service()
     await _setup_stjernesalen(service)

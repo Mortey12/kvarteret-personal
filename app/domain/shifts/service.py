@@ -560,6 +560,7 @@ class ShiftsService:
             if not s["cancelled"] and s["starts_at"] > now and first <= oslo_day(s["starts_at"]) <= last
         ]
         facts = await Facts.load(self.repository, shift_rows, {volunteer_id})
+        asked = await self._asked_for(volunteer_id, shift_rows)
         free = []
         for shift in shift_rows:
             if facts.week_state(shift) is not WeekState.PUBLISHED:
@@ -571,7 +572,7 @@ class ShiftsService:
             )
             if other_bar and not may_ask:
                 continue
-            requested = facts.wishes.get((volunteer_id, shift["id"])) == WishAnswer.WANT.value
+            requested = shift["id"] in asked
             # One row per place kind on the shift, with the first free place to take.
             by_kind: dict[PlaceKind, list[int]] = {}
             for place_id, place in facts.places.items():
@@ -603,6 +604,26 @@ class ShiftsService:
                     )
                 )
         return free
+
+    async def _asked_for(self, volunteer_id: int, shift_rows: list[Row]) -> set[int]:
+        """The shifts the volunteer asked for: "want" set after the week was published, as the
+        leader page counts requests. A "want" from while the week was planned is a wish the
+        leaders have already seen, not a request waiting for an answer."""
+        by_week: dict[tuple[int, date], list[int]] = {}
+        for shift in shift_rows:
+            key = (shift["group_id"], week_start(oslo_day(shift["starts_at"])))
+            by_week.setdefault(key, []).append(shift["id"])
+        asked: set[int] = set()
+        for (group_id, monday), shift_ids in by_week.items():
+            row = await self.repository.week_row(group_id, monday) or {}
+            if row.get("state") != WeekState.PUBLISHED or not row.get("published_at"):
+                continue
+            asked |= {
+                r["shift_id"]
+                for r in await self.repository.requests(shift_ids, row["published_at"])
+                if r["volunteer_id"] == volunteer_id
+            }
+        return asked
 
     @staticmethod
     def _free_place_action(refusals: list[ShiftsError], other_bar: bool, may_ask: bool) -> str | None:
