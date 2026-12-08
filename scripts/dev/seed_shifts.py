@@ -119,7 +119,7 @@ BARS = (
     ),
     Bar(
         "Halvtimen", "Halvtimen-skjenker", SK, skiftledere=3, members=5, in_training=1, min_age=20,
-        templates=(("Åpningsskift", (4, 5), time(20, 30), time(3, 30), (SL, SK, SK)),),
+        templates=(("Skift", (4, 5), time(20, 30), time(3, 30), (SL, SK, SK)),),
     ),
 )
 
