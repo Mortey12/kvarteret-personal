@@ -26,6 +26,7 @@ async def skiftlista(
             url="/login?next=/skiftlista", status_code=status.HTTP_303_SEE_OTHER
         )
     website = settings.website_base_url.rstrip("/")
+    # No language in the path: the website opens it in the leader's chosen language.
     return RedirectResponse(
-        url=f"{website}/nb/skiftlista", status_code=status.HTTP_303_SEE_OTHER
+        url=f"{website}/skiftlista", status_code=status.HTTP_303_SEE_OTHER
     )

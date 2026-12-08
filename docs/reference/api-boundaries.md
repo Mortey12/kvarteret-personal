@@ -204,8 +204,9 @@ There is deliberately no unsigned compatibility mode.
 
 `samfunnetibergen/apps/web/src/features/skiftlista/server/personal.ts` calls
 `/api/v1/shifts/*` (`app/api/v1/leader_shifts.py`) from the website's server for
-the leader page at `/nb/skiftlista`. Like the statistics access check, it forwards
-the leader's `kvarteret_session` cookie; no browser calls Personal directly.
+the leader page at `/skiftlista`, which opens in the language the leader chose on
+the website. Like the statistics access check, it forwards the leader's
+`kvarteret_session` cookie; no browser calls Personal directly.
 Every write also sends `X-Skiftlista-Client: samfunnetibergen`, which a page on
 another site cannot set, and may send the week version it read as `If-Match`; the
 answer carries the new version as `ETag`. Access is Admin, or Gruppeadmin of the
