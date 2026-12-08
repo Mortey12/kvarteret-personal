@@ -276,30 +276,28 @@ async def _skjenke_board_only(session, skjenke_id: int) -> None:
 
 async def _courses(session, plan, skjenke_id, semester, now) -> None:
     """Brannvernkurs required on Skjenkegruppen; a leader confirms it when placing someone without
-    it. Everyone has both courses
-    except the last member in each group (missing) and the one before (brannkurs expired)."""
+    it. Everyone has it except the last member in each group (missing) and the one before
+    (expired). Nobody here gets Skjenkekurs: that is for people from outside Skjenke who stand in
+    a bar, and these are all in Skjenke."""
     brannkurs = await session.scalar(select(courses.c.id).where(courses.c.name == "Brannvernkurs"))
-    skjenkekurs = await session.scalar(select(courses.c.id).where(courses.c.name == "Skjenkekurs"))
     if brannkurs is not None:
         await session.execute(
             insert(group_course_requirements).values(group_id=skjenke_id, course_id=brannkurs)
         )
+    if brannkurs is None:
+        return
     expired = semester - 20  # two years ago: four semesters, so no longer valid
     for details in plan.values():
         people = details["people"]
         for volunteer_id in people[:-1]:
-            for course_id in (brannkurs, skjenkekurs):
-                if course_id is None:
-                    continue
-                taken = expired if (volunteer_id == people[-2] and course_id == brannkurs) else semester
-                await session.execute(
-                    insert(course_completions).values(
-                        volunteer_id=volunteer_id,
-                        course_id=course_id,
-                        completed_semester=taken,
-                        created_at=now,
-                    )
+            await session.execute(
+                insert(course_completions).values(
+                    volunteer_id=volunteer_id,
+                    course_id=brannkurs,
+                    completed_semester=expired if volunteer_id == people[-2] else semester,
+                    created_at=now,
                 )
+            )
 
 
 async def _qualifications(plan, skjenke_id, admin: Actor) -> None:
