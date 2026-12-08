@@ -244,10 +244,10 @@ def test_a_board_verv_in_skjenke_with_no_bar_is_on_the_board_only(
         (PlaceKind.SKIFTLEDER, 10),
     ]
     assert qualification_kinds(per, 10, bars) == [(PlaceKind.KOKK, 12)]
-    # A bar written in the row is their own bar, as before; no verv and no bar is Stjernesalen.
+    # Vara sits in their own bar as their only verv there, and they count as on the board.
     assert siri.verv_list() == [
-        ("Stjernesalen", "Skiftleder"),
-        ("Skjenkegruppen", "Vara"),
+        ("Stjernesalen", "Vara"),
+        ("Skjenkegruppen", "Styremedlem Skjenke"),
     ]
     assert jon.bar == "Stjernesalen"
 

@@ -108,7 +108,7 @@ MEMBER_VERV = {
 }
 SKJENKE = "Skjenkegruppen"
 # The board verv in the groups proposal (awaiting review), and the group each sits in. None means
-# the bar in the row's Bar column, one of PERSONNEL_BARS.
+# the bar in the row's Bar column (for Personalansvarlig, one of PERSONNEL_BARS).
 BOARD_VERV: dict[str, str | None] = {
     "Leder": SKJENKE,
     "Nestleder": SKJENKE,
@@ -116,7 +116,9 @@ BOARD_VERV: dict[str, str | None] = {
     "Rekrutteringsansvarlig": SKJENKE,
     "Sosialansvarlig": SKJENKE,
     "Innkjøpsansvarlig": SKJENKE,
-    "Vara": SKJENKE,
+    # Vara is on the board, but counts as an ordinary member: one verv, in their own bar, worth
+    # what a member verv is worth, and Styremedlem Skjenke like the bars' board verv.
+    "Vara": None,
     "Leder av Stjernesalen": "Stjernesalen",
     "Leder av Grøndahls": "Grøndahls",
     "Leder av Halvtimen": "Halvtimen",
@@ -126,6 +128,8 @@ BOARD_VERV: dict[str, str | None] = {
 PERSONNEL_BARS = ("Stjernesalen", "Grøndahls")
 # For those whose board verv sits in a bar or the kitchen.
 BOARD_MEMBER_VERV = "Styremedlem Skjenke"
+# Penguin points for verv the script makes; any other board verv is worth 2.
+VERV_POINTS = {BOARD_MEMBER_VERV: 0, "Vara": 1}
 ROLES = {
     "skiftleder": PlaceKind.SKIFTLEDER,
     "skjenker": PlaceKind.SKJENKER,
@@ -307,8 +311,7 @@ def read_testers(path: Path) -> list[TesterRow]:
                     f"Rad {number}: {verv} hører til {verv_bar}, så Bar må være {verv_bar}."
                 )
             if (
-                verv is not None
-                and BOARD_VERV[verv] is None
+                verv == "Personalansvarlig"
                 and bar not in PERSONNEL_BARS
             ):
                 raise SheetError(
@@ -390,7 +393,7 @@ async def _verv_id(session, group_id: int, name: str, now: datetime) -> int:
             group_id=group_id,
             name=name,
             # As the proposal says: the extra verv for the board counts for nothing on its own.
-            penguin_points=0 if name == BOARD_MEMBER_VERV else 2,
+            penguin_points=VERV_POINTS.get(name, 2),
             created_at=now,
         )
         .returning(assignment_roles.c.id)
