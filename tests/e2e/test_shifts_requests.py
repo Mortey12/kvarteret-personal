@@ -166,11 +166,17 @@ async def test_a_board_member_answers_wishes_in_every_bar_of_the_pool() -> None:
         STJERNESALEN
     ]
 
-    # It is still not his own bar: once published, he asks for a free place and never takes it.
+    # Once published, he takes a free place there as the bar's own members do.
     await service.publish_week(STJERNESALEN, WEEK, ADMIN)
     free = await service.list_free_places(OLA, WEEK, FRIDAY, _volunteer(OLA))
     assert free
-    assert {p.action for p in free} == {"request"}
+    assert "take" in {p.action for p in free}
+    place = next(p for p in free if p.action == "take")
+    await service.place_volunteer(place.place_id, OLA, _volunteer(OLA))
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    assert OLA in {
+        p.volunteer_id for s in week.shifts for pl in s.places for p in pl.placements
+    }
 
 
 async def test_a_board_member_gets_no_wishes_where_they_are_not_qualified() -> None:
