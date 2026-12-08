@@ -9,7 +9,7 @@ removes the three verv:
     Skiftleder in Skjenkegruppen   ->  Skiftleder in Stjernesalen
     Gruppeleder in Skjenkegruppen  ->  Leder in Skjenkegruppen
 
-It also removes Skjenkekurs from everyone with a verv in Skjenkegruppen or a group under it:
+It also puts Skjenkegruppen and every group under it on rabattrinn 3, and removes Skjenkekurs from everyone with a verv in Skjenkegruppen or a group under it:
 Skjenkekurs is for people from outside Skjenke who stand in a bar, and the seed gave it to all.
 
 Each row keeps its semester and contract. A row whose person already has the new verv that
@@ -63,11 +63,8 @@ async def _verv_id(session, group_id: int, name: str) -> int:
     )
 
 
-async def _drop_skjenkekurs(session, skjenke_id: int) -> int:
-    """Skjenkekurs off everyone with a verv in Skjenkegruppen or a group under it."""
-    course_id = await session.scalar(select(courses.c.id).where(courses.c.name == "Skjenkekurs"))
-    if course_id is None:
-        return 0
+async def _skjenke_tree(session, skjenke_id: int) -> set[int]:
+    """Skjenkegruppen and every group under it."""
     tree = {skjenke_id}
     while True:
         below = set(
@@ -80,6 +77,14 @@ async def _drop_skjenkekurs(session, skjenke_id: int) -> int:
         if below <= tree:
             break
         tree |= below
+    return tree
+
+
+async def _drop_skjenkekurs(session, tree: set[int]) -> int:
+    """Skjenkekurs off everyone with a verv in Skjenkegruppen or a group under it."""
+    course_id = await session.scalar(select(courses.c.id).where(courses.c.name == "Skjenkekurs"))
+    if course_id is None:
+        return 0
     members = select(role_assignments.c.volunteer_id).where(role_assignments.c.group_id.in_(tree))
     result = await session.execute(
         delete(course_completions).where(
@@ -93,7 +98,7 @@ async def _drop_skjenkekurs(session, skjenke_id: int) -> int:
 async def tidy(database_url: str) -> dict[str, int]:
     check_database_target(database_url, os.environ.get(CONFIRM_ENV))
     runtime = build_database_runtime(Settings(database_url=database_url, app_env="development"))
-    counts = {"flyttet": 0, "dobbel_fjernet": 0, "verv_fjernet": 0, "skjenkekurs_fjernet": 0}
+    counts = {"flyttet": 0, "dobbel_fjernet": 0, "verv_fjernet": 0, "skjenkekurs_fjernet": 0, "grupper_trinn_3": 0}
     try:
         async with session_scope(runtime) as session:
             await ensure_only_fake_people(session)
@@ -145,7 +150,12 @@ async def tidy(database_url: str) -> dict[str, int]:
                         counts["flyttet"] += 1
                 await session.execute(delete(assignment_roles).where(assignment_roles.c.id == old_id))
                 counts["verv_fjernet"] += 1
-            counts["skjenkekurs_fjernet"] = await _drop_skjenkekurs(session, skjenke_id)
+            tree = await _skjenke_tree(session, skjenke_id)
+            counts["skjenkekurs_fjernet"] = await _drop_skjenkekurs(session, tree)
+            await session.execute(
+                update(groups).where(groups.c.id.in_(tree)).values(discount_tier=3)
+            )
+            counts["grupper_trinn_3"] = len(tree)
     finally:
         await runtime.aclose()
     return counts
@@ -159,7 +169,8 @@ def main() -> None:
     print(
         f"Skjenkegruppen ryddet: {counts['flyttet']} rader flyttet, "
         f"{counts['dobbel_fjernet']} doble rader fjernet, {counts['verv_fjernet']} gamle verv fjernet, "
-        f"Skjenkekurs fjernet fra {counts['skjenkekurs_fjernet']}."
+        f"Skjenkekurs fjernet fra {counts['skjenkekurs_fjernet']}, "
+        f"{counts['grupper_trinn_3']} grupper på rabattrinn 3."
     )
 
 
