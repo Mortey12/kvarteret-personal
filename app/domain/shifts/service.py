@@ -1213,7 +1213,24 @@ class ShiftsService:
             answer = None if facts.week_off(volunteer_id, shift) else facts.wish(volunteer_id, shift)
             return answer if answer in (WishAnswer.WANT, WishAnswer.CAN) else None
 
+        def reported_absent(volunteer_id: int, shift: Row) -> bool:
+            """They said they cannot come to this shift, or to one at the same time."""
+            return any(
+                p["volunteer_id"] == volunteer_id and p["absent"] and p["shift_id"] == shift["id"]
+                for p in facts.placements
+            ) or any(
+                p["volunteer_id"] == volunteer_id
+                and p["absent"]
+                and p["starts_at"] < shift["ends_at"]
+                and shift["starts_at"] < p["ends_at"]
+                for p in facts.nearby
+            )
+
         def fits(place_id: int, volunteer_id: int) -> bool:
+            # Someone off sick is never suggested for the place they left, nor for another shift
+            # at the same time.
+            if reported_absent(volunteer_id, open_shifts[facts.places[place_id]["shift_id"]]):
+                return False
             check = check_placement(
                 facts.placement_facts(
                     place_id=place_id, volunteer_id=volunteer_id, by_leader=True, now=now

@@ -103,6 +103,23 @@ async def test_someone_on_trial_answers_and_a_leader_gives_them_a_trial_shift() 
     assert nora.trial is not None and nora.trial.has_trial_shift is True
 
 
+async def test_someone_who_reported_absence_is_not_suggested_for_their_own_place() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+    shift = places["shift"]
+    await service.set_wishes(KARI, [(shift, WishAnswer.WANT)], _volunteer(KARI))
+    await service.set_wishes(EVEN, [(shift, WishAnswer.CAN)], _volunteer(EVEN))
+    placed = await service.place_volunteer(places["skjenker1"], KARI, ADMIN)
+    await service.report_absence(placed.placement.placement_id, ADMIN, "syk")
+
+    suggestions = await service.suggest_placements(STJERNESALEN, WEEK, ADMIN)
+
+    # Her place is free again, and she wanted the shift, but she said she cannot come.
+    assert KARI not in {s.volunteer_id for s in suggestions}
+    assert EVEN in {s.volunteer_id for s in suggestions}
+
+
 async def test_suggestions_fill_free_places_from_answers_and_leave_trial_people_out() -> None:
     service = _service()
     await _setup_stjernesalen(service)
