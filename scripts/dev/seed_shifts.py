@@ -94,6 +94,15 @@ class Bar:
     templates: tuple[tuple[str, tuple[int, ...], time, time, tuple[PlaceKind, ...]], ...]
 
 
+# The shifts' titles in English, for those who use Skiftlista in English.
+TITLES_EN = {
+    "Dagskift": "Day shift",
+    "Kveldsskift": "Evening shift",
+    "Kjøkken": "Kitchen",
+    "Pub": "Pub",
+    "Skift": "Shift",
+}
+
 # The bars' weeks as they run today. Stjernesalen has enough people for a full week with one
 # shift each: 20 places, 10 of them for a skiftleder; on the training shift the trainee holds the
 # skiftleder place and their trainer a skjenker place. Tuesday evening is an ordinary
@@ -350,7 +359,10 @@ async def _setup(plan, skjenke_id, first_monday, last_day, admin: Actor) -> None
         for title, weekdays, start, end, places in bar.templates:
             for weekday in weekdays:
                 await service.save_template(
-                    Template(None, group_id, details["venue_id"], title, weekday, start, end, True, list(places)),
+                    Template(
+                        None, group_id, details["venue_id"], title, weekday, start, end, True,
+                        list(places), title_en=TITLES_EN.get(title),
+                    ),
                     admin,
                 )
         await service.add_closed_period(

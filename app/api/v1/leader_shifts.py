@@ -188,6 +188,8 @@ class ShiftViewOut(_Out):
     shift_id: int
     group_id: int
     title: str
+    # The title in English. Null: use the title.
+    title_en: str | None = None
     venue: str
     starts_at: datetime
     ends_at: datetime
@@ -229,6 +231,7 @@ def _shift_view(s: ShiftView) -> ShiftViewOut:
         shift_id=s.shift_id,
         group_id=s.group_id,
         title=s.title,
+        title_en=s.title_en,
         venue=s.venue,
         starts_at=s.starts_at,
         ends_at=s.ends_at,
@@ -760,6 +763,8 @@ class TemplateBody(_Out):
     template_id: int | None = None
     venue_id: int
     title: str = Field(min_length=1, max_length=100)
+    # Optional, for those who use Skiftlista in English.
+    title_en: str | None = Field(default=None, max_length=100)
     weekday: int = Field(ge=0, le=6)
     start_time: time
     end_time: time
@@ -804,6 +809,7 @@ def _template(t: Template) -> TemplateBody:
         template_id=t.template_id,
         venue_id=t.venue_id,
         title=t.title,
+        title_en=t.title_en,
         weekday=t.weekday,
         start_time=t.start_time,
         end_time=t.end_time,
@@ -864,6 +870,7 @@ async def _save_template(
             body.end_time,
             body.active,
             list(body.places),
+            title_en=body.title_en,
         ),
         actor,
     )

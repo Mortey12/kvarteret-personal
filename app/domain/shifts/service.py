@@ -95,6 +95,11 @@ from app.domain.shifts.suggest import (
 from app.domain.shifts.tables import WeekState, WishAnswer
 
 
+def english_title(title: str | None) -> str | None:
+    """An English title as saved: trimmed, and None when empty."""
+    return (title or "").strip() or None
+
+
 class ShiftsService:
     def __init__(
         self, repository: ShiftsRepository, clock: Callable[[], datetime] | None = None
@@ -283,6 +288,7 @@ class ShiftsService:
                     shift_id=shift["id"],
                     group_id=shift["group_id"],
                     title=shift["title"],
+                    title_en=shift["title_en"],
                     venue=shift["venue"],
                     starts_at=shift["starts_at"],
                     ends_at=shift["ends_at"],
@@ -621,6 +627,7 @@ class ShiftsService:
                         shift["starts_at"],
                         shift["ends_at"],
                         free=len(place_ids),
+                        title_en=shift["title_en"],
                         refusals=list(check.refusals),
                         action=self._free_place_action(check.refusals, other_bar, may_ask),
                         requested=requested,
@@ -702,6 +709,7 @@ class ShiftsService:
                 shift_id=r["shift_id"],
                 group_id=r["group_id"],
                 title=r["title"],
+                title_en=r["title_en"],
                 venue=r["venue"],
                 starts_at=r["starts_at"],
                 ends_at=r["ends_at"],
@@ -783,6 +791,7 @@ class ShiftsService:
             WishItem(
                 s["id"], s["group_id"], s["title"], s["starts_at"], s["ends_at"],
                 facts.wish(volunteer_id, s),
+                title_en=s["title_en"],
             )
             for s in shift_rows
             # Outside their own bars, only shifts they could ask for.
@@ -1450,6 +1459,7 @@ class ShiftsService:
                 group_id=r["group_id"],
                 venue_id=r["venue_id"],
                 title=r["title"],
+                title_en=r["title_en"],
                 weekday=r["weekday"],
                 start_time=r["start_time"],
                 end_time=r["end_time"],
@@ -1479,6 +1489,7 @@ class ShiftsService:
                 "group_id": template.group_id,
                 "venue_id": template.venue_id,
                 "title": template.title.strip(),
+                "title_en": english_title(template.title_en),
                 "weekday": template.weekday,
                 "start_time": template.start_time,
                 "end_time": template.end_time,
@@ -1496,6 +1507,7 @@ class ShiftsService:
             template.end_time,
             template.active,
             list(template.places),
+            title_en=english_title(template.title_en),
         )
 
     async def list_closed_periods(self, group_id: int, actor: Actor) -> list[ClosedPeriod]:
@@ -1561,6 +1573,7 @@ class ShiftsService:
                         template_id=template["id"],
                         venue_id=template["venue_id"],
                         title=template["title"],
+                        title_en=template["title_en"],
                         starts_at=starts_at,
                         ends_at=ends_at,
                         place_kinds=kinds,

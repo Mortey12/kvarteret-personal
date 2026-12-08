@@ -104,6 +104,8 @@ shift_templates = Table(
     _group_id(),
     Column("venue_id", BigInteger, ForeignKey("public.shift_venues.id"), nullable=False),
     Column("title", Text, nullable=False),
+    # The title in English, for those who use Skiftlista in English. Empty: the title is used.
+    Column("title_en", Text),
     # 0 = Monday ... 6 = Sunday, like date.weekday().
     Column("weekday", SmallInteger, nullable=False),
     Column("start_time", Time, nullable=False),
@@ -137,6 +139,8 @@ shifts = Table(
     Column("template_id", BigInteger, ForeignKey("public.shift_templates.id", ondelete="SET NULL")),
     Column("venue_id", BigInteger, ForeignKey("public.shift_venues.id"), nullable=False),
     Column("title", Text, nullable=False),
+    # The title in English, for those who use Skiftlista in English. Empty: the title is used.
+    Column("title_en", Text),
     Column("starts_at", DateTime(timezone=True), nullable=False),
     Column("ends_at", DateTime(timezone=True), nullable=False),
     Column("cancelled", Boolean, nullable=False, server_default=false()),

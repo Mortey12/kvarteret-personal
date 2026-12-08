@@ -1633,6 +1633,17 @@
             "title": "Title",
             "type": "string"
           },
+          "title_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title En"
+          },
           "venue": {
             "title": "Venue",
             "type": "string"
@@ -2708,6 +2719,17 @@
             "title": "Title",
             "type": "string"
           },
+          "title_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title En"
+          },
           "training": {
             "anyOf": [
               {
@@ -3273,6 +3295,17 @@
             "title": "Title",
             "type": "string"
           },
+          "title_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title En"
+          },
           "venue": {
             "title": "Venue",
             "type": "string"
@@ -3466,6 +3499,18 @@
             "minLength": 1,
             "title": "Title",
             "type": "string"
+          },
+          "title_en": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title En"
           },
           "venue_id": {
             "title": "Venue Id",
@@ -3900,6 +3945,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "title_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title En"
           }
         },
         "required": [

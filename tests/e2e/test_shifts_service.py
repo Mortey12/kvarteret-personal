@@ -545,3 +545,28 @@ async def test_changing_a_published_week_is_marked_until_it_is_published_again(s
     ]
     await service.publish_week(STJERNESALEN, WEEK, ADMIN)
     assert (await service.get_week(STJERNESALEN, WEEK, ADMIN)).changed_after_publish_at is None
+
+
+async def test_a_shift_copies_the_english_title_of_its_template(session) -> None:
+    service = _service()
+    await service.save_group_settings(GroupSettings(STJERNESALEN, True, SKJENKE), ADMIN)
+    saved = await service.save_template(
+        Template(None, STJERNESALEN, 1, "Kveld", 4, time(20), time(3), True,
+                 [PlaceKind.SKIFTLEDER, PlaceKind.SKJENKER], title_en="  Evening  "),
+        ADMIN,
+    )
+    assert saved.title_en == "Evening"
+    await service.generate_shifts(STJERNESALEN, WEEK, date(2027, 1, 24), ADMIN)
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    assert [(s.title, s.title_en) for s in week.shifts] == [("Kveld", "Evening")]
+
+
+async def test_an_empty_english_title_is_none(session) -> None:
+    service = _service()
+    await service.save_group_settings(GroupSettings(STJERNESALEN, True, SKJENKE), ADMIN)
+    saved = await service.save_template(
+        Template(None, STJERNESALEN, 1, "Kveld", 4, time(20), time(3), True,
+                 [PlaceKind.SKIFTLEDER, PlaceKind.SKJENKER], title_en="  "),
+        ADMIN,
+    )
+    assert saved.title_en is None
