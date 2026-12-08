@@ -305,6 +305,9 @@ class PoolMemberOut(_Out):
     # The place kinds they take training shifts for: skiftleder (training skiftledere),
     # skjenker or kokk (training new members).
     trains: list[PlaceKind]
+    # For a board member (a verv in the pool group itself): the bars they work in, where they
+    # are expected to answer. Null for everyone else.
+    work_bars: list[int] | None = None
 
 
 class SuggestionOut(_Out):
@@ -687,6 +690,47 @@ async def set_volunteer_week(
     if "note" in payload.model_fields_set:
         await service.set_week_note(volunteer_id, week, payload.note, actor)
     return _no_content()
+
+
+class WorkBarOut(_Out):
+    group_id: int
+    name: str
+
+
+class WorkBarsOut(_Out):
+    # The bars they may choose: those under the pool group they hold a verv in.
+    choices: list[WorkBarOut]
+    chosen: list[int]
+
+
+class WorkBarsIn(_In):
+    group_ids: list[int] = Field(max_length=50)
+
+
+@router.get(
+    "/volunteers/{volunteer_id}/work-bars",
+    response_model=WorkBarsOut,
+    operation_id="getShiftWorkBars",
+    responses=_ERRORS,
+)
+async def get_work_bars(actor: Leader, service: Service, volunteer_id: int) -> WorkBarsOut:
+    """The bars a board member works in, and those they may choose."""
+    return WorkBarsOut.model_validate(await service.get_work_bars(volunteer_id, actor))
+
+
+@router.put(
+    "/volunteers/{volunteer_id}/work-bars",
+    response_model=WorkBarsOut,
+    operation_id="setShiftWorkBars",
+    responses=_ERRORS,
+)
+async def set_work_bars(
+    actor: Leader, service: Service, volunteer_id: int, payload: WorkBarsIn
+) -> WorkBarsOut:
+    """Sets the bars a board member works in. Only their own leaders may do this."""
+    return WorkBarsOut.model_validate(
+        await service.set_work_bars(volunteer_id, payload.group_ids, actor)
+    )
 
 
 # Shifts

@@ -69,6 +69,7 @@ from app.domain.shifts.models import (
     WeekStatus,
     WishCounts,
     WishItem,
+    WorkBars,
 )
 from app.domain.shifts.repository import Row, ShiftsRepository
 from app.domain.shifts.rules import (
@@ -419,6 +420,16 @@ class ShiftsService:
         ]
         finished = await self._finished_training_shifts(in_training)
         trials = await self._trial_info(members, facts)
+        # Board members: a verv in the pool group itself. They are expected to answer only in
+        # the bars they work in.
+        pool_group = settings.get("pool_group_id")
+        board = (
+            {r["id"] for r in await self.repository.members({pool_group}, semester_of(monday))}
+            if pool_group is not None and pool_group != group_id
+            else set()
+        )
+        work_bars = await self.repository.work_bars(board)
+        own_groups = descendants(group_id, facts.tree)
         result = []
         for volunteer_id, row in members.items():
             own = [p for p in month_rows if p["volunteer_id"] == volunteer_id and not p["absent"]]
@@ -436,6 +447,12 @@ class ShiftsService:
                 answer = WishAnswer.CANNOT if week_off else facts.wish(volunteer_id, shift)
                 if answer is not None:
                     wishes[shift["id"]] = answer
+            answer_status = _answer_status(len(wishes), len(shift_rows), week_off)
+            expected = row["group_id"] in own_groups or group_id in work_bars.get(
+                volunteer_id, set()
+            )
+            if not expected and answer_status is AnswerStatus.NOT_ANSWERED:
+                answer_status = AnswerStatus.NOT_EXPECTED
             result.append(
                 PoolMember(
                     volunteer_id=volunteer_id,
@@ -448,7 +465,7 @@ class ShiftsService:
                     ),
                     minutes_this_week=sum(_minutes(p) for p in this_week),
                     busy_days=sorted({oslo_day(p["starts_at"]) for p in this_week}),
-                    answer_status=_answer_status(len(wishes), len(shift_rows), week_off),
+                    answer_status=answer_status,
                     training=[
                         TrainingProgress(
                             PlaceKind(q["place_kind"]),
@@ -470,6 +487,11 @@ class ShiftsService:
                     trains=sorted(
                         facts.approved_and_trains(volunteer_id, {"group_id": group_id})[1],
                         key=lambda kind: kind.value,
+                    ),
+                    work_bars=(
+                        sorted(work_bars.get(volunteer_id, set()))
+                        if volunteer_id in board
+                        else None
                     ),
                 )
             )
@@ -1120,6 +1142,39 @@ class ShiftsService:
         await self.repository.set_volunteer_week(
             volunteer_id, monday, actor.auth_user_id, note=note
         )
+
+    async def get_work_bars(self, volunteer_id: int, actor: Actor) -> WorkBars:
+        """The bars a board member may work in (under the pool group they hold a verv in), and
+        those they chose. Empty choices for anyone else."""
+        day = oslo_day(self._clock())
+        await self._require_self_or_leader(actor, volunteer_id, day)
+        tree = await self._tree()
+        choices = await self._pool_group_bars(volunteer_id, day)
+        chosen = (await self.repository.work_bars({volunteer_id})).get(volunteer_id, set())
+        return WorkBars(
+            sorted((GroupRef(g, tree[g][1]) for g in choices), key=lambda g: g.name.casefold()),
+            sorted(chosen & choices),
+        )
+
+    async def set_work_bars(
+        self, volunteer_id: int, group_ids: list[int], actor: Actor
+    ) -> WorkBars:
+        """Sets the bars a board member works in, by themselves or one of their leaders."""
+        day = oslo_day(self._clock())
+        await self._require_self_or_leader(actor, volunteer_id, day)
+        choices = await self._pool_group_bars(volunteer_id, day)
+        if not set(group_ids) <= choices:
+            raise InvalidInputError(
+                "group_ids", "only bars whose pool group the volunteer holds a verv in"
+            )
+        await self.repository.set_work_bars(volunteer_id, set(group_ids))
+        return await self.get_work_bars(volunteer_id, actor)
+
+    async def _require_self_or_leader(self, actor: Actor, volunteer_id: int, day: date) -> None:
+        if actor.volunteer_id == volunteer_id:
+            return
+        if not await self._leads_volunteer(actor, volunteer_id, day):
+            raise NotPermittedError("Only the volunteer or one of their leaders may do this.")
 
     async def set_week_off(self, volunteer_id: int, week: date, off: bool, actor: Actor) -> None:
         monday = week_start(week)

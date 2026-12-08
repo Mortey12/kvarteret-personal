@@ -118,6 +118,9 @@ class AnswerStatus(StrEnum):
     NOT_ANSWERED = "not_answered"
     STARTED = "started"
     DONE = "done"
+    # Not answered, and not expected to: someone from another bar of the pool, or a board member
+    # who does not work in this bar.
+    NOT_EXPECTED = "not_expected"
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +161,17 @@ class PoolMember:
     missing_courses: list[MissingCourse] = field(default_factory=list)
     # The place kinds they are approved for and take training shifts for.
     trains: list[PlaceKind] = field(default_factory=list)
+    # For a board member (a verv in the pool group itself): the bars they work in. None for
+    # everyone else.
+    work_bars: list[int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkBars:
+    """The bars a board member may work in, and those they chose."""
+
+    choices: list[GroupRef]
+    chosen: list[int]
 
 
 @dataclass(frozen=True, slots=True)
