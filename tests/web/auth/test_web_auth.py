@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.login_service import LoginResult
@@ -591,6 +592,29 @@ def test_dashboard_hides_april_toggle_for_other_admins() -> None:
 
     assert response.status_code == 200
     assert "Mobil internkort-bilder" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("role", "shown"),
+    [
+        (UserRole.ADMIN, True),
+        (UserRole.GROUP_ADMIN, True),
+        (UserRole.VIEWER, False),
+    ],
+)
+def test_dashboard_shows_skiftlista_to_leaders(role: UserRole, shown: bool) -> None:
+    app = create_app()
+    user = make_authenticated_user(role)
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[require_authenticated_user] = lambda: user
+    app.dependency_overrides[get_mobile_card_april_state_service] = (
+        lambda: FakeMobileCardAprilStateService()
+    )
+
+    response = TestClient(app).get("/")
+
+    assert response.status_code == 200
+    assert ('href="/skiftlista"' in response.text) is shown
 
 
 def test_april_toggle_post_forbids_other_admins() -> None:
