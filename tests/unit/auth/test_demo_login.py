@@ -256,8 +256,8 @@ async def test_a_demo_email_logs_in_to_the_app_with_the_code_as_a_real_volunteer
         session = await service.create_session(" Demo.Stjerne@Example.dev ", APP_CODE, source_key="127.0.0.1")
 
     assert sender.sent == [] and repository.stored_codes == []
-    identity = service.authenticate_session(session.session_token)
-    assert identity.volunteer_id == 41 and not identity.is_review
+    identity = service.sessions.decode_token(session.session_token)
+    assert identity.person_id == 41 and not identity.is_review
     assert session.card.person_id == 41
     assert session.refresh_token and repository.refresh_tokens == [41]
     records = [r for r in caplog.records if r.event == "auth.demo_login.succeeded"]

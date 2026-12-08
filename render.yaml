@@ -1,6 +1,6 @@
 # Render Blueprint for the hosted Skiftlista demo (fake data only).
 # Not Kvarteret's real deployment: that runs on Vercel (vercel.json).
-# See docs/skiftlista/HANDOFF.md, "Hosting the demo on Render".
+# Runbook: docs/skiftlista/demo-hosted.md. This branch lives on the fork only.
 #
 # The database is migrated and seeded by hand; this service never runs
 # migrations or seeds.
@@ -10,7 +10,7 @@ services:
     runtime: python
     plan: free
     region: frankfurt
-    branch: skiftlista/demo
+    branch: skiftlista/demo-hosted
     # uv and bun are installed in the build; only the CSS is built here
     # (i18n catalogs, compiled emails and JS are committed).
     buildCommand: >-
@@ -43,6 +43,10 @@ services:
       # Nothing is sent to Kvarteret's PostHog: no logs, traces, errors, flags or events.
       - key: POSTHOG_ENABLED
         value: "false"
+      # The leader page on Vercel, https://<project>.vercel.app: /skiftlista on Personal
+      # sends leaders there.
+      - key: WEBSITE_BASE_URL
+        sync: false
       # The service's own https://<name>.onrender.com URL, no trailing slash.
       - key: APP_PUBLIC_BASE_URL
         sync: false

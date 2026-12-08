@@ -17,6 +17,7 @@ from app.auth.demo_login import (
     DemoLoginRefused,
     demo_code_matches,
     demo_login_enabled,
+    is_demo_email,
     log_demo_login,
 )
 from app.auth.login_service import LoginError, LoginService
@@ -126,16 +127,22 @@ async def app_login(
 @router.post('/login/demo')
 async def demo_leader_login(
     request: Request, access_code: str = Form(...), next: str = Form(default='/shifts'),
+    email: str = Form(default=''),
     settings=Depends(get_settings), rate_limiter: RateLimiter = Depends(get_rate_limiter),
     demo_guard=Depends(get_demo_guard), auth_repository=Depends(get_auth_repository),
     session_store=Depends(get_session_store),
     session_cookie_signer: SessionCookieSigner = Depends(get_session_cookie_signer),
 ):
-    """Hosted demo only (app/auth/demo_login.py): the demo leader, as Admin, with the demo code."""
+    """Hosted demo only (app/auth/demo_login.py): a demo leader, with the demo code.
+
+    Without an email it is the demo leader. With one, it is that leader's own account: an
+    @example.dev account with the Admin or Gruppeadmin role, made by scripts/dev/demo_testers.py.
+    """
     if not demo_login_enabled(settings):
         raise HTTPException(status_code=404)
+    login_email = email.strip().lower() or DEMO_LEADER_EMAIL
     client_ip = client_ip_from_request(request)
-    throttle_keys = [f"login:account:{DEMO_LEADER_EMAIL}"] + ([f"login:ip:{client_ip}"] if client_ip else [])
+    throttle_keys = [f"login:account:{login_email}"] + ([f"login:ip:{client_ip}"] if client_ip else [])
     try:
         for key in throttle_keys:
             await rate_limiter.hit(key, limit=settings.login_attempt_limit,
@@ -148,10 +155,18 @@ async def demo_leader_login(
         await demo_guard.ensure_only_fake_people()
     except DemoLoginRefused:
         return _app_login_response(request, error='Demo-innlogging er stengt.', status_code=503, next_path=next)
-    account = await auth_repository.get_user_account_by_identifier(DEMO_LEADER_EMAIL)
-    if account is None or account.email.strip().lower() != DEMO_LEADER_EMAIL or account.role != UserRole.ADMIN:
-        return _app_login_response(request, error='Demo-lederen finnes ikke. Kjør scripts/dev/seed_demo.py.',
-                                   status_code=503, next_path=next)
+    account = (
+        await auth_repository.get_user_account_by_identifier(login_email)
+        if is_demo_email(login_email)
+        else None
+    )
+    if (
+        account is None
+        or account.email.strip().lower() != login_email
+        or account.role not in (UserRole.ADMIN, UserRole.GROUP_ADMIN)
+    ):
+        return _app_login_response(request, error='Fant ingen demo-leder med den e-posten.',
+                                   status_code=401, next_path=next)
     session = await session_store.create_session(auth_user_id=account.auth_user_id, user_account_id=account.id,
         ip_address=client_ip, user_agent=request.headers.get('user-agent'))
     response = RedirectResponse(_safe_login_redirect(next), status_code=303)

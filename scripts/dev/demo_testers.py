@@ -1,0 +1,334 @@
+"""Testers for the hosted Skiftlista demo, read from an Excel file.
+
+Hosted demo only (branch skiftlista/demo-hosted, never for Kvarteret's real deployment). Each row
+of the sheet is one tester; the columns, in any order, with a header row:
+
+    Navn   the full name, as it shows on the board ("Kari Nordmann")
+    Bar    Stjernesalen, Kjøkkenet, Grøndahls or Halvtimen; empty means Stjernesalen
+    Rolle  skiftleder, skjenker or kokk (kokk only in Kjøkkenet); empty means skjenker
+    Leder  ja / nei: a leader also logs in to the leader page (Admin in the demo)
+
+A tester becomes a volunteer with an @example.dev email made from the name, a verv in the bar this
+semester and the next, valid Brannvernkurs and Skjenkekurs, and an approved qualification (a
+skiftleder is also an approved skjenker). A leader also gets a user account for /login/demo.
+Running it again adds only new rows.
+
+The names stay on this machine and in the demo database: the script prints counts and row numbers
+only, and writes who logs in with which email next to the sheet, as "<sheet>-innlogging.xlsx".
+
+    DEV_DATABASE_URL=postgresql+asyncpg://... DEV_SEED_CONFIRM=user@host:port/db \\
+    DEV_ADMIN_EMAIL=demo.leder@example.dev \\
+    uv run --with openpyxl python scripts/dev/demo_testers.py /mnt/c/Users/<deg>/Downloads/testere.xlsx
+
+The same checks as the seed run first: a database off this machine needs DEV_SEED_CONFIRM, and
+nothing is written while anyone in the database has an email outside @example.dev.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from openpyxl import Workbook, load_workbook
+from sqlalchemy import and_, insert, select
+
+from app.auth.dev_auth import dev_auth_user_id
+from app.auth.roles import UserRole
+from app.config import Settings
+from app.db.session import build_database_runtime, session_scope
+from app.db.tables import (
+    assignment_roles,
+    course_completions,
+    courses,
+    groups,
+    role_assignments,
+    user_accounts,
+    volunteer_records,
+)
+from app.domain.qualifications.models import Actor
+from app.domain.qualifications.repository import QualificationsRepository
+from app.domain.qualifications.service import QualificationsService
+from app.domain.qualifications.tables import PlaceKind, QualificationStatus
+from app.domain.shifts.facts import semester_of
+from app.shared.slugs import slugify
+from seed_target import CONFIRM_ENV, SeedRefused, check_database_target, ensure_only_fake_people
+
+DEFAULT_URL = "postgresql+asyncpg://postgres:postgres@localhost:55432/kvarteret_personal_dev"
+FAKE_DOMAIN = "@example.dev"
+DEFAULT_BAR = "Stjernesalen"
+# The verv a bar's ordinary members have, as in seed_shifts.py.
+MEMBER_VERV = {
+    "Stjernesalen": "Barista",
+    "Kjøkkenet": "Kokk",
+    "Grøndahls": "Pubdyr",
+    "Halvtimen": "Halvtimen-skjenker",
+}
+ROLES = {"skiftleder": PlaceKind.SKIFTLEDER, "skjenker": PlaceKind.SKJENKER, "kokk": PlaceKind.KOKK}
+YES = {"ja", "j", "yes", "y", "x", "1", "true"}
+NO = {"", "nei", "n", "no", "0", "false"}
+
+
+class SheetError(ValueError):
+    """The sheet cannot be read; says which row, never whose."""
+
+
+@dataclass(frozen=True)
+class TesterRow:
+    row: int
+    first_name: str
+    last_name: str
+    bar: str
+    role: PlaceKind
+    leader: bool
+
+    @property
+    def name(self) -> str:
+        return f"{self.first_name} {self.last_name}".strip()
+
+
+def _cell(value: object) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def read_testers(path: Path) -> list[TesterRow]:
+    """The testers in the first sheet. Raises SheetError naming the row, not the person."""
+    sheet = load_workbook(path, read_only=True, data_only=True).worksheets[0]
+    rows = sheet.iter_rows(values_only=True)
+    header = [_cell(v).lower() for v in next(rows, ())]
+    if "navn" not in header:
+        raise SheetError("Fant ingen kolonne «Navn» i første rad.")
+    column = {name: header.index(name) for name in ("navn", "bar", "rolle", "leder") if name in header}
+    bars = {slugify(bar): bar for bar in MEMBER_VERV}
+
+    def get(values: tuple, name: str) -> str:
+        index = column.get(name)
+        return _cell(values[index]) if index is not None and index < len(values) else ""
+
+    testers = []
+    for number, values in enumerate(rows, start=2):
+        full_name = " ".join(get(values, "navn").split())
+        if not full_name:
+            continue
+        parts = full_name.split(" ")
+        if len(parts) < 2:
+            raise SheetError(f"Rad {number}: skriv både fornavn og etternavn.")
+        bar = bars.get(slugify(get(values, "bar") or DEFAULT_BAR))
+        if bar is None:
+            raise SheetError(f"Rad {number}: ukjent bar. Bruk {', '.join(MEMBER_VERV)}.")
+        role = ROLES.get(get(values, "rolle").lower() or "skjenker")
+        if role is None:
+            raise SheetError(f"Rad {number}: rolle må være skiftleder, skjenker eller kokk.")
+        if (role is PlaceKind.KOKK) != (bar == "Kjøkkenet"):
+            raise SheetError(f"Rad {number}: kokk hører til Kjøkkenet, og Kjøkkenet har bare kokker.")
+        leader = get(values, "leder").lower()
+        if leader not in YES | NO:
+            raise SheetError(f"Rad {number}: Leder må være ja eller nei.")
+        testers.append(
+            TesterRow(
+                row=number,
+                first_name=" ".join(parts[:-1]),
+                last_name=parts[-1],
+                bar=bar,
+                role=role,
+                leader=leader in YES,
+            )
+        )
+    return testers
+
+
+def email_for(tester: TesterRow, taken: set[str]) -> str:
+    """first.last@example.dev, with a number when two testers share a name."""
+    base = f"{slugify(tester.first_name)}.{slugify(tester.last_name)}"
+    email, n = f"{base}{FAKE_DOMAIN}", 2
+    while email in taken:
+        email, n = f"{base}{n}{FAKE_DOMAIN}", n + 1
+    return email
+
+
+async def add_testers(database_url: str, testers: list[TesterRow]) -> list[tuple[TesterRow, str, bool]]:
+    """Adds the testers not already there. Returns (tester, email, added) per row."""
+    check_database_target(database_url, os.environ.get(CONFIRM_ENV))
+    runtime = build_database_runtime(Settings(database_url=database_url, app_env="development"))
+    admin_email = os.environ.get("DEV_ADMIN_EMAIL", "dev@kvarteret.dev")
+    actor = Actor(auth_user_id=dev_auth_user_id(admin_email), is_admin=True)
+    today = datetime.now(UTC).date()
+    semesters = sorted({semester_of(today), semester_of(today + timedelta(days=120))})
+    results: list[tuple[TesterRow, str, bool]] = []
+    try:
+        async with session_scope(runtime) as session:
+            await ensure_only_fake_people(session)
+            skjenke_id = await session.scalar(
+                select(groups.c.id).where(groups.c.name == "Skjenkegruppen")
+            )
+            bar_ids = dict(
+                (
+                    await session.execute(
+                        select(groups.c.name, groups.c.id).where(
+                            groups.c.parent_group_id == skjenke_id,
+                            groups.c.name.in_(list(MEMBER_VERV)),
+                        )
+                    )
+                ).all()
+            )
+            if skjenke_id is None or set(bar_ids) != set(MEMBER_VERV):
+                raise SeedRefused("The demo has no Skiftlista bars yet: run scripts/dev/bootstrap.py first.")
+            course_ids = list(
+                (
+                    await session.scalars(
+                        select(courses.c.id).where(courses.c.name.in_(["Brannvernkurs", "Skjenkekurs"]))
+                    )
+                ).all()
+            )
+            existing = {
+                row.email: (row.id, row.first_name, row.last_name)
+                for row in (
+                    await session.execute(
+                        select(
+                            volunteer_records.c.id,
+                            volunteer_records.c.email,
+                            volunteer_records.c.first_name,
+                            volunteer_records.c.last_name,
+                        )
+                    )
+                ).all()
+            }
+            accounts = set((await session.scalars(select(user_accounts.c.email))).all())
+
+        service = QualificationsService(QualificationsRepository())
+        taken = set(existing) | accounts
+        now = datetime.now(UTC)
+        for tester in testers:
+            # The same name again is the same tester: nothing new is made.
+            same = next(
+                (
+                    email
+                    for email, (_, first, last) in existing.items()
+                    if first == tester.first_name and last == tester.last_name
+                    and email.startswith(f"{slugify(tester.first_name)}.{slugify(tester.last_name)}")
+                ),
+                None,
+            )
+            if same is not None:
+                results.append((tester, same, False))
+                continue
+            email = email_for(tester, taken)
+            taken.add(email)
+            async with session_scope(runtime) as session:
+                volunteer_id = await session.scalar(
+                    insert(volunteer_records)
+                    .values(
+                        first_name=tester.first_name,
+                        last_name=tester.last_name,
+                        email=email,
+                        birth_date=date(2000, 1, 1),
+                        # "Annet": the sheet says nothing about it, and a name is no guide.
+                        gender="A",
+                        created_at=now,
+                    )
+                    .returning(volunteer_records.c.id)
+                )
+                group_id = bar_ids[tester.bar]
+                verv_name = "Skiftleder" if tester.role is PlaceKind.SKIFTLEDER else MEMBER_VERV[tester.bar]
+                verv_id = await session.scalar(
+                    select(assignment_roles.c.id).where(
+                        and_(assignment_roles.c.group_id == group_id, assignment_roles.c.name == verv_name)
+                    )
+                )
+                for semester in semesters:
+                    await session.execute(
+                        insert(role_assignments).values(
+                            volunteer_id=volunteer_id,
+                            group_id=group_id,
+                            role_id=verv_id,
+                            semester=semester,
+                            contract_signed=True,
+                            created_at=now,
+                        )
+                    )
+                for course_id in course_ids:
+                    await session.execute(
+                        insert(course_completions).values(
+                            volunteer_id=volunteer_id,
+                            course_id=course_id,
+                            completed_semester=semesters[0],
+                            created_at=now,
+                        )
+                    )
+                # A skjenker qualification on Skjenkegruppen counts in every bar under it.
+                kinds = (
+                    [(PlaceKind.KOKK, group_id)]
+                    if tester.role is PlaceKind.KOKK
+                    else [(PlaceKind.SKJENKER, skjenke_id)]
+                    + ([(PlaceKind.SKIFTLEDER, group_id)] if tester.role is PlaceKind.SKIFTLEDER else [])
+                )
+                for kind, qualified_in in kinds:
+                    await service.set_qualification(
+                        volunteer_id=volunteer_id,
+                        place_kind=kind,
+                        group_id=qualified_in,
+                        status=QualificationStatus.APPROVED,
+                        actor=actor,
+                    )
+                if tester.leader:
+                    from app.auth.repository import DatabaseAuthRepository  # noqa: PLC0415
+
+                    await DatabaseAuthRepository().create_direct_user_account(
+                        auth_user_id=dev_auth_user_id(email),
+                        username=email.removesuffix(FAKE_DOMAIN),
+                        email=email,
+                        display_name=tester.name,
+                        role=UserRole.ADMIN,
+                    )
+            existing[email] = (volunteer_id, tester.first_name, tester.last_name)
+            results.append((tester, email, True))
+    finally:
+        await runtime.aclose()
+    return results
+
+
+def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Path:
+    """Who logs in with which email, next to the sheet."""
+    out = sheet.with_name(f"{sheet.stem}-innlogging.xlsx")
+    book = Workbook()
+    page = book.active
+    page.title = "Innlogging"
+    page.append(["Navn", "E-post", "Bar", "Rolle", "Leder"])
+    for tester, email, _ in results:
+        page.append([tester.name, email, tester.bar, tester.role.value, "ja" if tester.leader else "nei"])
+    for column, width in zip("ABCDE", (28, 38, 16, 12, 8), strict=True):
+        page.column_dimensions[column].width = width
+    book.save(out)
+    return out
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        raise SystemExit("Bruk: demo_testers.py <testere.xlsx>")
+    sheet = Path(sys.argv[1])
+    try:
+        testers = read_testers(sheet)
+    except SheetError as error:
+        raise SystemExit(str(error)) from None
+    if not testers:
+        raise SystemExit("Fant ingen navn i arket.")
+    try:
+        results = asyncio.run(add_testers(os.environ.get("DEV_DATABASE_URL", DEFAULT_URL), testers))
+    except SeedRefused as refusal:
+        raise SystemExit(f"Refused: {refusal}") from None
+    added = [r for r in results if r[2]]
+    out = write_logins(sheet, results)
+    print(
+        f"{len(added)} nye testere, {len(results) - len(added)} fantes fra før, "
+        f"{sum(1 for t, _, _ in added if t.leader)} nye ledere. Innlogging: {out}"
+    )
+
+
+if __name__ == "__main__":
+    main()

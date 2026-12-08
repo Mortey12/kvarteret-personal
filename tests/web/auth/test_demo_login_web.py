@@ -109,12 +109,33 @@ def test_a_wrong_code_is_refused(enabled, code):
     fakes.accounts.get_user_account_by_identifier.assert_not_awaited()
 
 
-def test_a_leader_account_without_admin_gets_no_session(enabled):
+def test_an_account_that_does_not_lead_gets_no_session(enabled):
     client, fakes = enabled
-    fakes.accounts.get_user_account_by_identifier.return_value = _leader(UserRole.GROUP_ADMIN)
-    assert _post(client).status_code == 503
+    fakes.accounts.get_user_account_by_identifier.return_value = _leader(UserRole.VOLUNTEER)
+    assert _post(client).status_code == 401
     fakes.accounts.get_user_account_by_identifier.return_value = None
-    assert _post(client).status_code == 503
+    assert _post(client).status_code == 401
+    fakes.sessions.create_session.assert_not_awaited()
+
+
+def test_a_tester_who_leads_logs_in_with_their_own_demo_account(enabled):
+    client, fakes = enabled
+    tester = UserAccount(
+        id=91, auth_user_id=uuid4(), username="kari.nordmann", email="kari.nordmann@example.dev",
+        display_name="Kari Nordmann", role=UserRole.ADMIN, last_login=None,
+    )
+    fakes.accounts.get_user_account_by_identifier.return_value = tester
+    response = _post(client, email=" Kari.Nordmann@Example.dev ", next="/skiftlista")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/skiftlista"
+    fakes.accounts.get_user_account_by_identifier.assert_awaited_once_with("kari.nordmann@example.dev")
+    assert fakes.sessions.create_session.call_args.kwargs["user_account_id"] == 91
+
+
+def test_a_real_email_is_never_looked_up(enabled):
+    client, fakes = enabled
+    assert _post(client, email="leder@kvarteret.no").status_code == 401
+    fakes.accounts.get_user_account_by_identifier.assert_not_awaited()
     fakes.sessions.create_session.assert_not_awaited()
 
 
