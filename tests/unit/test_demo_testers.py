@@ -209,6 +209,45 @@ def test_the_summary_gives_counts_and_rows_never_names() -> None:
     assert "Nordmann" not in text
 
 
+def test_a_board_verv_in_skjenke_with_no_bar_is_on_the_board_only(
+    tmp_path: Path,
+) -> None:
+    path = _sheet(
+        tmp_path,
+        [
+            ["Navn", "Verv", "Bar", "Rolle", "Kokk", "Skiftleder", "Leder"],
+            ["Kari Nordmann", "Økonomiansvarlig", None, "kokk", None, "ja", "ja"],
+            ["Ola Hansen", "Nestleder", None, "skiftleder", None, None, "ja"],
+            ["Per Dahl", "Sosialansvarlig", None, "kokk", None, None, None],
+            ["Siri Lie", "Vara", "Stjernesalen", "skiftleder", None, None, None],
+            ["Jon Berg", None, None, None, None, None, None],
+        ],
+    )
+    kari, ola, per, siri, jon = read_testers(path)
+    bars = {"Stjernesalen": 11, "Kjøkkenet": 12, "Grøndahls": 13, "Halvtimen": 14}
+    # No bar and no verv in one: only the board verv, and qualifications from Rolle and the columns.
+    assert (kari.bar, kari.verv_list()) == (
+        None,
+        [("Skjenkegruppen", "Økonomiansvarlig")],
+    )
+    assert qualification_kinds(kari, 10, bars) == [
+        (PlaceKind.KOKK, 12),
+        (PlaceKind.SKJENKER, 10),
+        (PlaceKind.SKIFTLEDER, 10),
+    ]
+    assert qualification_kinds(ola, 10, bars) == [
+        (PlaceKind.SKJENKER, 10),
+        (PlaceKind.SKIFTLEDER, 10),
+    ]
+    assert qualification_kinds(per, 10, bars) == [(PlaceKind.KOKK, 12)]
+    # A bar written in the row is their own bar, as before; no verv and no bar is Stjernesalen.
+    assert siri.verv_list() == [
+        ("Stjernesalen", "Skiftleder"),
+        ("Skjenkegruppen", "Vara"),
+    ]
+    assert jon.bar == "Stjernesalen"
+
+
 def test_a_sheet_without_a_name_column_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SheetError, match="Navn"):
         read_testers(_sheet(tmp_path, [["Fornavn", "Etternavn"], ["Kari", "Nordmann"]]))

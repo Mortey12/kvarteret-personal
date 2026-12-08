@@ -7,7 +7,9 @@ of the sheet is one tester; the columns, in any order, with a header row:
     Verv   the board verv the tester holds, as in the groups proposal (see BOARD_VERV); empty
            means none
     Bar    Stjernesalen, Kjøkkenet, Grøndahls or Halvtimen: where the tester works shifts; empty
-           means the bar of a bar's own board verv, else Stjernesalen
+           means the bar of a bar's own board verv; for a board verv in Skjenkegruppen, on the
+           board only (no bar: Rolle and the columns below give qualifications only, and
+           they answer wishes and ask in every bar where qualified); else Stjernesalen
     Rolle  skiftleder, skjenker or kokk (kokk only in Kjøkkenet); empty means kokk in Kjøkkenet,
            else skjenker
     Kokk   ja / nei: also a kokk in Kjøkkenet, by qualification only (no verv there, so their
@@ -142,7 +144,8 @@ class TesterRow:
     row: int
     first_name: str
     last_name: str
-    bar: str
+    # None: on the board only, with no bar of their own (a board verv in Skjenkegruppen, Bar empty).
+    bar: str | None
     role: PlaceKind
     leader: bool
     verv: str | None = None
@@ -167,7 +170,7 @@ class TesterRow:
     def verv_list(self) -> list[tuple[str, str]]:
         """(group, verv) for each verv the tester holds."""
         held: list[tuple[str, str]] = []
-        if self.board_group != self.bar:
+        if self.bar is not None and self.board_group != self.bar:
             work = (
                 "Skiftleder"
                 if self.role is PlaceKind.SKIFTLEDER
@@ -207,6 +210,17 @@ def qualification_kinds(
     tester: TesterRow, skjenke_id: int, bar_ids: dict[str, int]
 ) -> list[tuple[PlaceKind, int]]:
     """(place kind, group) for each approved qualification the tester gets."""
+    if tester.bar is None:
+        # On the board only: Rolle and the columns say what they are qualified for, with no verv
+        # in a bar. Skjenker and skiftleder on Skjenkegruppen count in every bar under it.
+        kinds = []
+        if tester.role is PlaceKind.KOKK or tester.cook:
+            kinds.append((PlaceKind.KOKK, bar_ids["Kjøkkenet"]))
+        if tester.role is not PlaceKind.KOKK or tester.pours or tester.leads:
+            kinds.append((PlaceKind.SKJENKER, skjenke_id))
+        if tester.role is PlaceKind.SKIFTLEDER or tester.leads:
+            kinds.append((PlaceKind.SKIFTLEDER, skjenke_id))
+        return kinds
     if tester.role is PlaceKind.KOKK:
         kinds = [(PlaceKind.KOKK, bar_ids[tester.bar])]
         # On Skjenkegruppen, so they count in every bar under it. A skiftleder is a skjenker too.
@@ -272,28 +286,37 @@ def read_testers(path: Path) -> list[TesterRow]:
                     f"Rad {number}: ukjent verv. Bruk et av: {', '.join(BOARD_VERV)}."
                 )
         verv_bar = BOARD_VERV[verv] if verv is not None else None
-        if verv_bar == SKJENKE:
-            verv_bar = None
-        bar = bars.get(slugify(get(values, "bar") or verv_bar or DEFAULT_BAR))
-        if bar is None:
-            raise SheetError(
-                f"Rad {number}: ukjent bar. Bruk {', '.join(MEMBER_VERV)}."
-            )
-        if verv_bar is not None and bar != verv_bar:
-            raise SheetError(
-                f"Rad {number}: {verv} hører til {verv_bar}, så Bar må være {verv_bar}."
-            )
-        if verv is not None and BOARD_VERV[verv] is None and bar not in PERSONNEL_BARS:
-            raise SheetError(
-                f"Rad {number}: {verv} finnes bare i {' og '.join(PERSONNEL_BARS)}."
-            )
+        bar: str | None
+        if verv_bar == SKJENKE and not get(values, "bar"):
+            # A board verv in Skjenkegruppen and no bar: on the board only.
+            bar = None
+        else:
+            if verv_bar == SKJENKE:
+                verv_bar = None
+            bar = bars.get(slugify(get(values, "bar") or verv_bar or DEFAULT_BAR))
+            if bar is None:
+                raise SheetError(
+                    f"Rad {number}: ukjent bar. Bruk {', '.join(MEMBER_VERV)}."
+                )
+            if verv_bar is not None and bar != verv_bar:
+                raise SheetError(
+                    f"Rad {number}: {verv} hører til {verv_bar}, så Bar må være {verv_bar}."
+                )
+            if (
+                verv is not None
+                and BOARD_VERV[verv] is None
+                and bar not in PERSONNEL_BARS
+            ):
+                raise SheetError(
+                    f"Rad {number}: {verv} finnes bare i {' og '.join(PERSONNEL_BARS)}."
+                )
         default_role = "kokk" if bar == "Kjøkkenet" else "skjenker"
         role = ROLES.get(get(values, "rolle").lower() or default_role)
         if role is None:
             raise SheetError(
                 f"Rad {number}: rolle må være skiftleder, skjenker eller kokk."
             )
-        if (role is PlaceKind.KOKK) != (bar == "Kjøkkenet"):
+        if bar is not None and (role is PlaceKind.KOKK) != (bar == "Kjøkkenet"):
             raise SheetError(
                 f"Rad {number}: kokk hører til Kjøkkenet, og Kjøkkenet har bare kokker."
             )
@@ -309,7 +332,11 @@ def read_testers(path: Path) -> list[TesterRow]:
         leads = get(values, "skiftleder").lower()
         if leads not in YES | NO:
             raise SheetError(f"Rad {number}: Skiftleder må være ja eller nei.")
-        if leads in YES and bar != "Kjøkkenet" and role is not PlaceKind.SKIFTLEDER:
+        if (
+            leads in YES
+            and bar not in (None, "Kjøkkenet")
+            and role is not PlaceKind.SKIFTLEDER
+        ):
             raise SheetError(
                 f"Rad {number}: kolonnen Skiftleder er for kokker. "
                 "I en bar skriver du skiftleder under Rolle."
@@ -323,11 +350,11 @@ def read_testers(path: Path) -> list[TesterRow]:
                 role=role,
                 leader=leader in YES,
                 verv=verv,
-                # In Kjøkkenet they are a kokk already.
+                # In Kjøkkenet they are a kokk already, and in a bar a skjenker. On the board
+                # only, every column adds to what Rolle says.
                 cook=cook in YES and bar != "Kjøkkenet",
-                # In a bar they are a skjenker already.
-                pours=pours in YES and bar == "Kjøkkenet",
-                leads=leads in YES and bar == "Kjøkkenet",
+                pours=pours in YES and bar in (None, "Kjøkkenet"),
+                leads=leads in YES and bar in (None, "Kjøkkenet"),
             )
         )
     return testers
@@ -621,7 +648,7 @@ def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Pat
                 tester.name,
                 email,
                 tester.verv or "",
-                tester.bar,
+                tester.bar or "Ingen (bare styret)",
                 tester.role.value,
                 "ja" if tester.cook else "nei",
                 "ja" if tester.leads else "nei",
