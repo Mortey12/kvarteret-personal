@@ -85,6 +85,8 @@ class ShiftView:
     warnings: list[ShiftWarning]
     # Who asked for the shift after the week was published and is not on it.
     requested_by: list[int] = field(default_factory=list)
+    # The title in English. None: use the title.
+    title_en: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +228,8 @@ class FreePlace:
     action: str | None = None
     # Whether they have asked for the shift already.
     requested: bool = False
+    # The title in English. None: use the title.
+    title_en: str | None = None
 
 
 class TrainingRole(StrEnum):
@@ -263,6 +267,8 @@ class OwnPlacement:
     leaves_at: datetime | None
     absent: bool
     training: OwnTraining | None = None
+    # The title in English. None: use the title.
+    title_en: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +279,8 @@ class WishItem:
     starts_at: datetime
     ends_at: datetime
     answer: WishAnswer | None
+    # The title in English. None: use the title.
+    title_en: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,6 +294,8 @@ class Template:
     end_time: time
     active: bool
     places: list[PlaceKind]
+    # The title in English. None: use the title.
+    title_en: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

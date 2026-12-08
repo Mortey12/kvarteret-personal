@@ -126,6 +126,8 @@ class FreePlaceOut(_Out):
     shift_id: int
     group_id: int
     title: str
+    # The title in English. Null: use the title.
+    title_en: str | None = None
     venue: str
     starts_at: datetime
     ends_at: datetime
@@ -147,6 +149,7 @@ class FreePlaceOut(_Out):
             shift_id=place.shift_id,
             group_id=place.group_id,
             title=place.title,
+            title_en=place.title_en,
             venue=place.venue,
             starts_at=place.starts_at,
             ends_at=place.ends_at,
@@ -175,6 +178,8 @@ class OwnPlacementOut(_Out):
     shift_id: int
     group_id: int
     title: str
+    # The title in English. Null: use the title.
+    title_en: str | None = None
     venue: str
     starts_at: datetime
     ends_at: datetime
@@ -213,6 +218,8 @@ class WishItemOut(_Out):
     shift_id: int
     group_id: int
     title: str
+    # The title in English. Null: use the title.
+    title_en: str | None = None
     starts_at: datetime
     ends_at: datetime
     answer: WishAnswer | None
