@@ -1,7 +1,8 @@
 """Synthetic Skiftlista data for the local development database.
 
 Builds on the synthetic seed's Skjenkegruppen: Stjernesalen, Kjøkkenet, Grøndahls and Halvtimen as
-subgroups with their verv and made-up members, venues (Halvtimen 20+), Brannvernkurs required on
+subgroups with their verv and made-up members, and Skjenkegruppen itself as in the groups proposal
+(board verv only, the ordinary members in the bars), venues (Halvtimen 20+), Brannvernkurs required on
 Skjenkegruppen (a leader may override it), qualifications, the bars' weekly templates, and shifts
 for ten weeks with Christmas closed from 19 December to 4 January, across the new semester.
 
@@ -40,7 +41,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import delete, insert, select, update
 
 from app.auth.dev_auth import dev_auth_user_id
 from app.config import Settings
@@ -171,6 +172,7 @@ async def seed_shifts(database_url: str) -> None:
 async def _insert_structure(session, rng, skjenke_id, semesters, today) -> dict[str, dict]:
     """Subgroups, verv, venues, members and courses: other modules' fake data, inserted directly."""
     now = datetime.now(UTC)
+    await _skjenke_board_only(session, skjenke_id)
     plan: dict[str, dict] = {}
     for bar in BARS:
         group_id = await session.scalar(
@@ -248,6 +250,28 @@ async def _insert_structure(session, rng, skjenke_id, semesters, today) -> dict[
         }
     await _courses(session, plan, skjenke_id, semester_of(today), now)
     return plan
+
+
+async def _skjenke_board_only(session, skjenke_id: int) -> None:
+    """Skjenkegruppen as in the groups proposal: its ordinary members sit in the bars, so it keeps
+    board verv only. The synthetic seed gives every group Frivillig, Skiftleder and Gruppeleder;
+    the first two go with their made-up members, and Gruppeleder becomes Leder."""
+    generic = list(
+        await session.scalars(
+            select(assignment_roles.c.id).where(
+                assignment_roles.c.group_id == skjenke_id,
+                assignment_roles.c.name.in_(["Frivillig", "Skiftleder"]),
+            )
+        )
+    )
+    if generic:
+        await session.execute(delete(role_assignments).where(role_assignments.c.role_id.in_(generic)))
+        await session.execute(delete(assignment_roles).where(assignment_roles.c.id.in_(generic)))
+    await session.execute(
+        update(assignment_roles)
+        .where(assignment_roles.c.group_id == skjenke_id, assignment_roles.c.name == "Gruppeleder")
+        .values(name="Leder")
+    )
 
 
 async def _courses(session, plan, skjenke_id, semester, now) -> None:
