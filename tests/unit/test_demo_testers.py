@@ -68,10 +68,16 @@ def test_reads_names_bars_roles_and_leaders(tmp_path: Path) -> None:
             ["Kari Nordmann", None, None, None, "kanskje"],
             "Rad 2: Kokk må være ja eller nei.",
         ),
+        (
+            ["Kari Nordmann", None, None, None, None, "kanskje"],
+            "Rad 2: Skjenker må være ja eller nei.",
+        ),
     ],
 )
 def test_a_bad_row_names_the_row_not_the_person(tmp_path: Path, row, message) -> None:
-    path = _sheet(tmp_path, [["Navn", "Bar", "Rolle", "Leder", "Kokk"], row])
+    path = _sheet(
+        tmp_path, [["Navn", "Bar", "Rolle", "Leder", "Kokk", "Skjenker"], row]
+    )
     with pytest.raises(SheetError, match=message) as error:
         read_testers(path)
     assert "Nordmann" not in str(error.value)
@@ -135,6 +141,26 @@ def test_qualifications_follow_role_and_kokk() -> None:
     assert qualification_kinds(
         _tester(bar="Kjøkkenet", role=PlaceKind.KOKK), 10, bars
     ) == [(PlaceKind.KOKK, 12)]
+    assert qualification_kinds(
+        _tester(bar="Kjøkkenet", role=PlaceKind.KOKK, pours=True), 10, bars
+    ) == [(PlaceKind.KOKK, 12), (PlaceKind.SKJENKER, 10)]
+
+
+def test_a_kitchen_skjenker_keeps_the_kitchen_as_their_group(tmp_path: Path) -> None:
+    path = _sheet(
+        tmp_path,
+        [
+            ["Navn", "Verv", "Bar", "Skjenker"],
+            ["Kari Nordmann", "Økonomiansvarlig", "Kjøkkenet", "ja"],
+            ["Ola Hansen", None, "Stjernesalen", "ja"],
+        ],
+    )
+    testers = read_testers(path)
+    assert [t.pours for t in testers] == [True, False]
+    assert testers[0].verv_list() == [
+        ("Kjøkkenet", "Kokk"),
+        ("Skjenkegruppen", "Økonomiansvarlig"),
+    ]
 
 
 def test_the_summary_gives_counts_and_rows_never_names() -> None:
