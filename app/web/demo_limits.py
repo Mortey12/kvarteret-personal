@@ -52,9 +52,27 @@ def refused_response(request: Request, message: str) -> Response:
     )
 
 
+def forwarded_host(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
+    """The headers with Host set to X-Forwarded-Host, when there is one.
+
+    The demo's website serves Personal's pages under its own address, so links Personal builds
+    (static files, search fields) must point there, not at Personal's own host.
+    """
+    forwarded = next(
+        (value for name, value in headers if name == b"x-forwarded-host"), None
+    )
+    if not forwarded:
+        return headers
+    host = forwarded.split(b",")[0].strip()
+    return [(name, value) for name, value in headers if name != b"host"] + [
+        (b"host", host)
+    ]
+
+
 def install_demo_limits(app: FastAPI) -> None:
     @app.middleware("http")
     async def demo_limits(request: Request, call_next):
+        request.scope["headers"] = forwarded_host(list(request.scope["headers"]))
         path = request.url.path
         if path.startswith(("/api/", "/static/")):
             return await call_next(request)

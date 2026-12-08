@@ -71,3 +71,12 @@ def test_nothing_is_refused_outside_the_demo():
         "/groups/3", headers={**csrf_headers(client), "HX-Request": "true"}
     )
     assert response.status_code != 403 or response.json() != {"detail": DELETE_MESSAGE}
+
+
+def test_links_point_at_the_demo_site_that_forwards_the_page():
+    client = _client(enabled=True)
+    page = client.get(
+        "/login", headers={"X-Forwarded-Host": "skiftlista-demo.vercel.app"}
+    )
+    assert "http://skiftlista-demo.vercel.app/static/" in page.text
+    assert "testserver/static/" not in page.text
