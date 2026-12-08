@@ -9,6 +9,9 @@ removes the three verv:
     Skiftleder in Skjenkegruppen   ->  Skiftleder in Stjernesalen
     Gruppeleder in Skjenkegruppen  ->  Leder in Skjenkegruppen
 
+It also removes Skjenkekurs from everyone with a verv in Skjenkegruppen or a group under it:
+Skjenkekurs is for people from outside Skjenke who stand in a bar, and the seed gave it to all.
+
 Each row keeps its semester and contract. A row whose person already has the new verv that
 semester is dropped instead. Safe to run again: with nothing left to move it changes nothing.
 Prints counts only, never names.
@@ -32,6 +35,7 @@ from sqlalchemy import delete, func, insert, select, update
 from app.config import Settings
 from app.db.session import build_database_runtime, session_scope
 from app.db.tables import assignment_roles, groups, role_assignments
+from app.domain.courses.tables import course_completions, courses
 from seed_target import CONFIRM_ENV, SeedRefused, check_database_target, ensure_only_fake_people
 
 DEFAULT_URL = "postgresql+asyncpg://postgres:postgres@localhost:55432/kvarteret_personal_dev"
@@ -59,10 +63,37 @@ async def _verv_id(session, group_id: int, name: str) -> int:
     )
 
 
+async def _drop_skjenkekurs(session, skjenke_id: int) -> int:
+    """Skjenkekurs off everyone with a verv in Skjenkegruppen or a group under it."""
+    course_id = await session.scalar(select(courses.c.id).where(courses.c.name == "Skjenkekurs"))
+    if course_id is None:
+        return 0
+    tree = {skjenke_id}
+    while True:
+        below = set(
+            (
+                await session.scalars(
+                    select(groups.c.id).where(groups.c.parent_group_id.in_(tree))
+                )
+            ).all()
+        )
+        if below <= tree:
+            break
+        tree |= below
+    members = select(role_assignments.c.volunteer_id).where(role_assignments.c.group_id.in_(tree))
+    result = await session.execute(
+        delete(course_completions).where(
+            course_completions.c.course_id == course_id,
+            course_completions.c.volunteer_id.in_(members),
+        )
+    )
+    return result.rowcount or 0
+
+
 async def tidy(database_url: str) -> dict[str, int]:
     check_database_target(database_url, os.environ.get(CONFIRM_ENV))
     runtime = build_database_runtime(Settings(database_url=database_url, app_env="development"))
-    counts = {"flyttet": 0, "dobbel_fjernet": 0, "verv_fjernet": 0}
+    counts = {"flyttet": 0, "dobbel_fjernet": 0, "verv_fjernet": 0, "skjenkekurs_fjernet": 0}
     try:
         async with session_scope(runtime) as session:
             await ensure_only_fake_people(session)
@@ -114,6 +145,7 @@ async def tidy(database_url: str) -> dict[str, int]:
                         counts["flyttet"] += 1
                 await session.execute(delete(assignment_roles).where(assignment_roles.c.id == old_id))
                 counts["verv_fjernet"] += 1
+            counts["skjenkekurs_fjernet"] = await _drop_skjenkekurs(session, skjenke_id)
     finally:
         await runtime.aclose()
     return counts
@@ -126,7 +158,8 @@ def main() -> None:
         raise SystemExit(f"Refused: {refusal}") from None
     print(
         f"Skjenkegruppen ryddet: {counts['flyttet']} rader flyttet, "
-        f"{counts['dobbel_fjernet']} doble rader fjernet, {counts['verv_fjernet']} gamle verv fjernet."
+        f"{counts['dobbel_fjernet']} doble rader fjernet, {counts['verv_fjernet']} gamle verv fjernet, "
+        f"Skjenkekurs fjernet fra {counts['skjenkekurs_fjernet']}."
     )
 
 

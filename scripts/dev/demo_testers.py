@@ -21,7 +21,7 @@ of the sheet is one tester; the columns, in any order, with a header row:
     Leder  ja / nei: a leader also logs in to the leader page (Admin in the demo)
 
 A tester becomes a volunteer with an @example.dev email made from the name, valid Brannvernkurs
-and Skjenkekurs, and an approved qualification (a skiftleder is also an approved skjenker). Their
+(no Skjenkekurs: that is for people from outside Skjenke), and an approved qualification (a skiftleder is also an approved skjenker). Their
 verv, this semester and the next, follow the groups proposal under review:
 - A board verv sits in Skjenkegruppen, or in the bar for a bar's own board verv. Those also get
   "Styremedlem Skjenke" in Skjenkegruppen.
@@ -509,7 +509,7 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
                 (
                     await session.scalars(
                         select(courses.c.id).where(
-                            courses.c.name.in_(["Brannvernkurs", "Skjenkekurs"])
+                            courses.c.name.in_(["Brannvernkurs"])
                         )
                     )
                 ).all()
