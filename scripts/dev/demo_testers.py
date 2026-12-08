@@ -23,7 +23,12 @@ verv, this semester and the next, follow the groups proposal under review:
   so they take and answer shifts there. A tester whose board verv already sits in the bar gets
   no second verv there.
 A verv the demo does not have yet is made. A leader also gets a user account for /login/demo.
-Running it again adds only new rows.
+
+Running it again adds the new rows, and makes Leder match the sheet for testers already there:
+ja gives them a leader account (or makes theirs Admin again), nei makes theirs Frivillig. The
+demo lets nobody change access in Admin-kontoer, so the sheet is where that happens. Other
+changes to an existing tester (Verv, Bar, Rolle, Kokk) are not made; the rows where the demo
+differs from the sheet are printed by number, to change in Personal by hand.
 
 The names stay on this machine and in the demo database: the script prints counts and row numbers
 only, and writes who logs in with which email next to the sheet, as "<sheet>-innlogging.xlsx".
@@ -49,7 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from openpyxl import Workbook, load_workbook
-from sqlalchemy import and_, insert, select
+from sqlalchemy import and_, insert, select, update
 
 from app.auth.dev_auth import dev_auth_user_id
 from app.auth.roles import UserRole
@@ -67,7 +72,11 @@ from app.db.tables import (
 from app.domain.qualifications.models import Actor
 from app.domain.qualifications.repository import QualificationsRepository
 from app.domain.qualifications.service import QualificationsService
-from app.domain.qualifications.tables import PlaceKind, QualificationStatus
+from app.domain.qualifications.tables import (
+    PlaceKind,
+    QualificationStatus,
+    volunteer_qualifications,
+)
 from app.domain.shifts.facts import semester_of
 from app.shared.slugs import slugify
 from seed_target import (
@@ -116,6 +125,8 @@ ROLES = {
 }
 YES = {"ja", "j", "yes", "y", "x", "1", "true"}
 NO = {"", "nei", "n", "no", "0", "false"}
+# The roles that log in to the leader page (see the demo branch in /login/app).
+LEADER_ROLES = {UserRole.ADMIN.value, UserRole.GROUP_ADMIN.value}
 
 
 class SheetError(ValueError):
@@ -160,6 +171,43 @@ class TesterRow:
             if self.board_group != SKJENKE:
                 held.append((SKJENKE, BOARD_MEMBER_VERV))
         return held
+
+
+@dataclass(frozen=True)
+class Run:
+    # (tester, email, added) per row.
+    results: list[tuple[TesterRow, str, bool]]
+    leader_changes: int
+    # Rows of existing testers whose verv or qualifications differ from the sheet.
+    differing_rows: list[int]
+
+
+def leader_change(wanted: bool, role: str | None) -> UserRole | None:
+    """The role that makes a tester's account match Leder in the sheet, or None if it does.
+
+    role is the account's role now, None when the tester has no account.
+    """
+    is_leader = role in LEADER_ROLES
+    if wanted and not is_leader:
+        return UserRole.ADMIN
+    if not wanted and is_leader:
+        return UserRole.VOLUNTEER
+    return None
+
+
+def qualification_kinds(
+    tester: TesterRow, skjenke_id: int, bar_ids: dict[str, int]
+) -> list[tuple[PlaceKind, int]]:
+    """(place kind, group) for each approved qualification the tester gets."""
+    if tester.role is PlaceKind.KOKK:
+        return [(PlaceKind.KOKK, bar_ids[tester.bar])]
+    # A skjenker qualification on Skjenkegruppen counts in every bar under it.
+    kinds = [(PlaceKind.SKJENKER, skjenke_id)]
+    if tester.role is PlaceKind.SKIFTLEDER:
+        kinds.append((PlaceKind.SKIFTLEDER, bar_ids[tester.bar]))
+    if tester.cook:
+        kinds.append((PlaceKind.KOKK, bar_ids["Kjøkkenet"]))
+    return kinds
 
 
 def _cell(value: object) -> str:
@@ -281,10 +329,87 @@ async def _verv_id(session, group_id: int, name: str, now: datetime) -> int:
     )
 
 
-async def add_testers(
-    database_url: str, testers: list[TesterRow]
-) -> list[tuple[TesterRow, str, bool]]:
-    """Adds the testers not already there. Returns (tester, email, added) per row."""
+async def _give_leader_account(tester: TesterRow, email: str) -> None:
+    from app.auth.repository import DatabaseAuthRepository  # noqa: PLC0415
+
+    await DatabaseAuthRepository().create_direct_user_account(
+        auth_user_id=dev_auth_user_id(email),
+        username=email.removesuffix(FAKE_DOMAIN),
+        email=email,
+        display_name=tester.name,
+        role=UserRole.ADMIN,
+    )
+
+
+async def _check_existing(
+    session,
+    tester: TesterRow,
+    email: str,
+    volunteer_id: int,
+    *,
+    semester: str,
+    skjenke_id: int,
+    bar_ids: dict[str, int],
+    now: datetime,
+) -> tuple[bool, bool]:
+    """Makes Leder match the sheet. Returns (leader changed, verv or qualifications differ)."""
+    role = await session.scalar(
+        select(user_accounts.c.role).where(user_accounts.c.email == email)
+    )
+    change = leader_change(tester.leader, role)
+    if change is not None and role is None:
+        await _give_leader_account(tester, email)
+    elif change is not None:
+        await session.execute(
+            update(user_accounts)
+            .where(user_accounts.c.email == email)
+            .values(role=change.value, updated_at=now)
+        )
+    held_verv = {
+        tuple(row)
+        for row in (
+            await session.execute(
+                select(groups.c.name, assignment_roles.c.name)
+                .select_from(
+                    role_assignments.join(
+                        groups, groups.c.id == role_assignments.c.group_id
+                    ).join(
+                        assignment_roles,
+                        assignment_roles.c.id == role_assignments.c.role_id,
+                    )
+                )
+                .where(
+                    role_assignments.c.volunteer_id == volunteer_id,
+                    role_assignments.c.semester == semester,
+                )
+            )
+        ).all()
+    }
+    held_kinds = {
+        tuple(row)
+        for row in (
+            await session.execute(
+                select(
+                    volunteer_qualifications.c.place_kind,
+                    volunteer_qualifications.c.group_id,
+                ).where(
+                    volunteer_qualifications.c.volunteer_id == volunteer_id,
+                    volunteer_qualifications.c.status
+                    == QualificationStatus.APPROVED.value,
+                )
+            )
+        ).all()
+    }
+    wanted_kinds = {
+        (kind.value, group_id)
+        for kind, group_id in qualification_kinds(tester, skjenke_id, bar_ids)
+    }
+    differs = held_verv != set(tester.verv_list()) or held_kinds != wanted_kinds
+    return change is not None, differs
+
+
+async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
+    """Adds the testers not already there, and makes Leder match for those who are."""
     check_database_target(database_url, os.environ.get(CONFIRM_ENV))
     runtime = build_database_runtime(
         Settings(database_url=database_url, app_env="development")
@@ -294,6 +419,8 @@ async def add_testers(
     today = datetime.now(UTC).date()
     semesters = sorted({semester_of(today), semester_of(today + timedelta(days=120))})
     results: list[tuple[TesterRow, str, bool]] = []
+    leader_changes = 0
+    differing_rows: list[int] = []
     try:
         async with session_scope(runtime) as session:
             await ensure_only_fake_people(session)
@@ -356,6 +483,20 @@ async def add_testers(
                 None,
             )
             if same is not None:
+                async with session_scope(runtime) as session:
+                    changed, differs = await _check_existing(
+                        session,
+                        tester,
+                        same,
+                        existing[same][0],
+                        semester=semesters[0],
+                        skjenke_id=skjenke_id,
+                        bar_ids=bar_ids,
+                        now=now,
+                    )
+                leader_changes += changed
+                if differs:
+                    differing_rows.append(tester.row)
                 results.append((tester, same, False))
                 continue
             email = email_for(tester, taken)
@@ -374,7 +515,6 @@ async def add_testers(
                     )
                     .returning(volunteer_records.c.id)
                 )
-                group_id = bar_ids[tester.bar]
                 group_ids = {**bar_ids, SKJENKE: skjenke_id}
                 for group_name, verv_name in tester.verv_list():
                     verv_id = await _verv_id(
@@ -400,20 +540,9 @@ async def add_testers(
                             created_at=now,
                         )
                     )
-                # A skjenker qualification on Skjenkegruppen counts in every bar under it.
-                kinds = (
-                    [(PlaceKind.KOKK, group_id)]
-                    if tester.role is PlaceKind.KOKK
-                    else [(PlaceKind.SKJENKER, skjenke_id)]
-                    + (
-                        [(PlaceKind.SKIFTLEDER, group_id)]
-                        if tester.role is PlaceKind.SKIFTLEDER
-                        else []
-                    )
-                )
-                if tester.cook:
-                    kinds.append((PlaceKind.KOKK, bar_ids["Kjøkkenet"]))
-                for kind, qualified_in in kinds:
+                for kind, qualified_in in qualification_kinds(
+                    tester, skjenke_id, bar_ids
+                ):
                     await service.set_qualification(
                         volunteer_id=volunteer_id,
                         place_kind=kind,
@@ -422,20 +551,12 @@ async def add_testers(
                         actor=actor,
                     )
                 if tester.leader:
-                    from app.auth.repository import DatabaseAuthRepository  # noqa: PLC0415
-
-                    await DatabaseAuthRepository().create_direct_user_account(
-                        auth_user_id=dev_auth_user_id(email),
-                        username=email.removesuffix(FAKE_DOMAIN),
-                        email=email,
-                        display_name=tester.name,
-                        role=UserRole.ADMIN,
-                    )
+                    await _give_leader_account(tester, email)
             existing[email] = (volunteer_id, tester.first_name, tester.last_name)
             results.append((tester, email, True))
     finally:
         await runtime.aclose()
-    return results
+    return Run(results, leader_changes, differing_rows)
 
 
 def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Path:
@@ -474,17 +595,30 @@ def main() -> None:
     if not testers:
         raise SystemExit("Fant ingen navn i arket.")
     try:
-        results = asyncio.run(
+        run = asyncio.run(
             add_testers(os.environ.get("DEV_DATABASE_URL", DEFAULT_URL), testers)
         )
     except SeedRefused as refusal:
         raise SystemExit(f"Refused: {refusal}") from None
-    added = [r for r in results if r[2]]
-    out = write_logins(sheet, results)
-    print(
-        f"{len(added)} nye testere, {len(results) - len(added)} fantes fra før, "
-        f"{sum(1 for t, _, _ in added if t.leader)} nye ledere. Innlogging: {out}"
-    )
+    print(summary(run))
+    print(f"Innlogging: {write_logins(sheet, run.results)}")
+
+
+def summary(run: Run) -> str:
+    """What the run did, in counts and row numbers only."""
+    added = [r for r in run.results if r[2]]
+    lines = [
+        f"{len(added)} nye testere, {len(run.results) - len(added)} fantes fra før, "
+        f"{sum(1 for t, _, _ in added if t.leader)} nye ledere, "
+        f"{run.leader_changes} endret Leder."
+    ]
+    if run.differing_rows:
+        rows = ", ".join(str(row) for row in run.differing_rows)
+        lines.append(
+            f"Rad {rows}: Verv, Bar, Rolle eller Kokk er ikke det samme som i demoen. "
+            "Det endrer ikke arket for folk som finnes fra før; endre det i Personal."
+        )
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

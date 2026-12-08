@@ -9,8 +9,18 @@ openpyxl = pytest.importorskip("openpyxl")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "dev"))
 
-from demo_testers import SheetError, TesterRow, email_for, read_testers  # noqa: E402
+from demo_testers import (  # noqa: E402
+    Run,
+    SheetError,
+    TesterRow,
+    email_for,
+    leader_change,
+    qualification_kinds,
+    read_testers,
+    summary,
+)
 
+from app.auth.roles import UserRole  # noqa: E402
 from app.domain.qualifications.tables import PlaceKind  # noqa: E402
 
 
@@ -81,6 +91,65 @@ def test_a_cook_keeps_the_bar_as_their_group(tmp_path: Path) -> None:
     assert [t.cook for t in testers] == [True, False, False]
     # Kokk is a qualification only: no verv in Kjøkkenet.
     assert testers[0].verv_list() == [("Grøndahls", "Skiftleder")]
+
+
+@pytest.mark.parametrize(
+    ("wanted", "role", "expected"),
+    [
+        (True, None, UserRole.ADMIN),
+        (True, "Frivillig", UserRole.ADMIN),
+        (True, "Admin", None),
+        (True, "Gruppeadmin", None),
+        (False, "Admin", UserRole.VOLUNTEER),
+        (False, "Gruppeadmin", UserRole.VOLUNTEER),
+        (False, "Frivillig", None),
+        (False, None, None),
+    ],
+)
+def test_leder_in_the_sheet_decides_the_account(wanted, role, expected) -> None:
+    assert leader_change(wanted, role) == expected
+
+
+def _tester(**changes) -> TesterRow:
+    values = {
+        "row": 2,
+        "first_name": "Kari",
+        "last_name": "Nordmann",
+        "bar": "Grøndahls",
+        "role": PlaceKind.SKJENKER,
+        "leader": False,
+    }
+    return TesterRow(**{**values, **changes})
+
+
+def test_qualifications_follow_role_and_kokk() -> None:
+    bars = {"Stjernesalen": 11, "Kjøkkenet": 12, "Grøndahls": 13, "Halvtimen": 14}
+    assert qualification_kinds(_tester(), 10, bars) == [(PlaceKind.SKJENKER, 10)]
+    assert qualification_kinds(
+        _tester(role=PlaceKind.SKIFTLEDER, cook=True), 10, bars
+    ) == [
+        (PlaceKind.SKJENKER, 10),
+        (PlaceKind.SKIFTLEDER, 13),
+        (PlaceKind.KOKK, 12),
+    ]
+    assert qualification_kinds(
+        _tester(bar="Kjøkkenet", role=PlaceKind.KOKK), 10, bars
+    ) == [(PlaceKind.KOKK, 12)]
+
+
+def test_the_summary_gives_counts_and_rows_never_names() -> None:
+    run = Run(
+        results=[
+            (_tester(leader=True), "kari.nordmann@example.dev", True),
+            (_tester(row=3, first_name="Ola"), "ola.nordmann@example.dev", False),
+        ],
+        leader_changes=1,
+        differing_rows=[3],
+    )
+    text = summary(run)
+    assert "1 nye testere, 1 fantes fra før, 1 nye ledere, 1 endret Leder." in text
+    assert "Rad 3:" in text
+    assert "Nordmann" not in text
 
 
 def test_a_sheet_without_a_name_column_is_refused(tmp_path: Path) -> None:
