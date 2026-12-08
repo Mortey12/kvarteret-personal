@@ -564,6 +564,7 @@ class ShiftsService:
         ]
         facts = await Facts.load(self.repository, shift_rows, {volunteer_id})
         asked = await self._asked_for(volunteer_id, shift_rows)
+        draft_shifts: dict[int, bool] = {}
         free = []
         for shift in shift_rows:
             if facts.week_state(shift) is not WeekState.PUBLISHED:
@@ -590,6 +591,7 @@ class ShiftsService:
                         place_id=place_ids[0], volunteer_id=volunteer_id, by_leader=False, now=now
                     )
                 )
+                await self._mark_unpublished(check.refusals, draft_shifts)
                 free.append(
                     FreePlace(
                         place_ids[0],
@@ -607,6 +609,24 @@ class ShiftsService:
                     )
                 )
         return free
+
+    async def _mark_unpublished(
+        self, refusals: list[ShiftsError], seen: dict[int, bool] | None = None
+    ) -> None:
+        """For a volunteer: marks an overlap with one of their shifts in a draft week, which they
+        do not see in their own list."""
+        seen = {} if seen is None else seen
+        for refusal in refusals:
+            if not isinstance(refusal, OverlappingShiftError):
+                continue
+            if refusal.shift_id not in seen:
+                shift = await self.repository.shift(refusal.shift_id)
+                key = (
+                    (shift["group_id"], week_start(oslo_day(shift["starts_at"]))) if shift else None
+                )
+                states = await self.repository.week_states({key}) if key else {}
+                seen[refusal.shift_id] = key is not None and states.get(key) != WeekState.PUBLISHED
+            refusal.unpublished = seen[refusal.shift_id]
 
     async def _asked_for(self, volunteer_id: int, shift_rows: list[Row]) -> set[int]:
         """The shifts the volunteer asked for: "want" set after the week was published, as the
@@ -764,6 +784,8 @@ class ShiftsService:
             ),
             override=by_leader,
         )
+        if not by_leader:
+            await self._mark_unpublished(check.refusals)
         return CheckResult(check.refusals, check.warnings)
 
     async def _require_own_group(self, volunteer_id: int, shift: Row) -> None:
@@ -802,6 +824,8 @@ class ShiftsService:
             if by_leader and check.only_confirmable():
                 raise ConfirmationRequiredError(check.refusals)
             fixed = [r for r in check.refusals if not isinstance(r, CONFIRMABLE)]
+            if not by_leader:
+                await self._mark_unpublished(check.refusals)
             raise (fixed if by_leader and fixed else check.refusals)[0]
         version = await self._touch_week(
             shift, actor, by_leader=by_leader, expected_version=expected_version

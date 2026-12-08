@@ -17,6 +17,7 @@ from app.domain.shifts.errors import (
     NotPermittedError,
     NotQualifiedError,
     NoTrainerOnShiftWarning,
+    OverlappingShiftError,
     PrerequisiteOverriddenWarning,
     WeekPublishedError,
 )
@@ -280,6 +281,24 @@ async def test_own_shifts_say_who_trains_whom() -> None:
     )
     assert await training(EVEN) is None
     assert await training(SARA) == OwnTraining(TrainingRole.TRAINEE, ())
+
+
+async def test_an_overlap_with_a_shift_in_a_draft_week_says_so() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+    # Kari's shift is in a draft week: she does not see it in her own list, so a refusal for
+    # overlapping it says the week is unpublished.
+    await service.place_volunteer(places["skjenker1"], KARI, ADMIN)
+    assert await service.list_placements(KARI, _volunteer(KARI)) == []
+    draft = OverlappingShiftError(places["shift"])
+    await service._mark_unpublished([draft])
+    assert draft.unpublished is True
+
+    await service.publish_week(STJERNESALEN, WEEK, ADMIN)
+    published = OverlappingShiftError(places["shift"])
+    await service._mark_unpublished([published])
+    assert published.unpublished is False
 
 
 async def test_suggestions_never_come_from_other_bars() -> None:
