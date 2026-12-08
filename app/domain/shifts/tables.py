@@ -252,6 +252,17 @@ shift_volunteer_weeks = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
+# The bars a board member works in: someone whose verv is in a bar's pool group itself, such as
+# the board in Skjenkegruppen. There they are expected to answer wishes as the bar's own members
+# are; elsewhere their missing answer counts as not expected. Gives no verv or penguin points.
+shift_work_bars = Table(
+    "shift_work_bars",
+    public_metadata,
+    _volunteer_id(primary_key=True),
+    _group_id(primary_key=True),
+    _created_at(),
+)
+
 # Periods when a group has no shifts. Generating skips every date from starts_on to ends_on.
 shift_closed_periods = Table(
     "shift_closed_periods",

@@ -419,6 +419,48 @@ async def set_weekday_wish(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+class WorkBarOut(_Out):
+    group_id: int
+    name: str
+
+
+class WorkBarsOut(_Out):
+    # The bars a board member may work in; empty for everyone else.
+    choices: list[WorkBarOut]
+    # Those they work in: there they answer like the bar's own members.
+    chosen: list[int]
+
+
+class WorkBarsIn(_In):
+    group_ids: list[int] = Field(max_length=50)
+
+
+@router.get(
+    "/work-bars",
+    response_model=WorkBarsOut,
+    operation_id="getMyShiftWorkBars",
+    responses=_ERRORS,
+)
+async def get_work_bars(actor: Volunteer, service: Service) -> WorkBarsOut:
+    """For a board member: the bars they work in, and those they may choose."""
+    return WorkBarsOut.model_validate(await service.get_work_bars(_vid(actor), actor))
+
+
+@router.put(
+    "/work-bars",
+    response_model=WorkBarsOut,
+    operation_id="setMyShiftWorkBars",
+    responses=_ERRORS,
+)
+async def set_work_bars(
+    actor: Volunteer, service: Service, payload: WorkBarsIn
+) -> WorkBarsOut:
+    """For a board member: choose the bars you work in."""
+    return WorkBarsOut.model_validate(
+        await service.set_work_bars(_vid(actor), payload.group_ids, actor)
+    )
+
+
 @router.put(
     "/weeks/{week}/note",
     status_code=status.HTTP_204_NO_CONTENT,

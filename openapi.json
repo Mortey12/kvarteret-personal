@@ -82,7 +82,8 @@
         "enum": [
           "not_answered",
           "started",
-          "done"
+          "done",
+          "not_expected"
         ],
         "title": "AnswerStatus",
         "type": "string"
@@ -3093,6 +3094,20 @@
             },
             "title": "Wishes",
             "type": "object"
+          },
+          "work_bars": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Bars"
           }
         },
         "required": [
@@ -3933,6 +3948,68 @@
           "answers"
         ],
         "title": "WishesIn",
+        "type": "object"
+      },
+      "WorkBarOut": {
+        "additionalProperties": false,
+        "properties": {
+          "group_id": {
+            "title": "Group Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "name"
+        ],
+        "title": "WorkBarOut",
+        "type": "object"
+      },
+      "WorkBarsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "group_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "title": "Group Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_ids"
+        ],
+        "title": "WorkBarsIn",
+        "type": "object"
+      },
+      "WorkBarsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/WorkBarOut"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "chosen": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Chosen",
+            "type": "array"
+          }
+        },
+        "required": [
+          "choices",
+          "chosen"
+        ],
+        "title": "WorkBarsOut",
         "type": "object"
       },
       "app__api__v1__leader_shifts__GroupOut": {
@@ -6434,6 +6511,180 @@
           }
         },
         "summary": "Set Wishes",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/v1/mobile-card/shifts/work-bars": {
+      "get": {
+        "description": "For a board member: the bars they work in, and those they may choose.",
+        "operationId": "getMyShiftWorkBars",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkBarsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired session."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not permitted, or the group is not enabled."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not found, or not visible to the caller."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A rule refuses this; the code says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A value is wrong; data.field says which."
+          }
+        },
+        "summary": "Get Work Bars",
+        "tags": [
+          "shifts"
+        ]
+      },
+      "put": {
+        "description": "For a board member: choose the bars you work in.",
+        "operationId": "setMyShiftWorkBars",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkBarsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkBarsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired session."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not permitted, or the group is not enabled."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not found, or not visible to the caller."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A rule refuses this; the code says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A value is wrong; data.field says which."
+          }
+        },
+        "summary": "Set Work Bars",
         "tags": [
           "shifts"
         ]
@@ -9197,6 +9448,166 @@
           }
         },
         "summary": "Set Volunteer Week",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/v1/shifts/volunteers/{volunteer_id}/work-bars": {
+      "get": {
+        "description": "The bars a board member works in, and those they may choose.",
+        "operationId": "getShiftWorkBars",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "volunteer_id",
+            "required": true,
+            "schema": {
+              "title": "Volunteer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkBarsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No Personal session."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not permitted, or the group is not enabled."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not found, or not visible to the caller."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A rule refuses this; the code says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A value is wrong; data.field says which."
+          }
+        },
+        "summary": "Get Work Bars",
+        "tags": [
+          "shifts"
+        ]
+      },
+      "put": {
+        "description": "Sets the bars a board member works in. Only their own leaders may do this.",
+        "operationId": "setShiftWorkBars",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "volunteer_id",
+            "required": true,
+            "schema": {
+              "title": "Volunteer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkBarsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkBarsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No Personal session."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not permitted, or the group is not enabled."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not found, or not visible to the caller."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A rule refuses this; the code says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A value is wrong; data.field says which."
+          }
+        },
+        "summary": "Set Work Bars",
         "tags": [
           "shifts"
         ]

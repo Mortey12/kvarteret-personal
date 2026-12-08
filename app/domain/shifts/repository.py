@@ -28,6 +28,7 @@ from app.domain.shifts.tables import (
     shift_templates,
     shift_venues,
     shift_volunteer_weeks,
+    shift_work_bars,
     shift_weekday_wishes,
     shift_weeks,
     shift_wishes,
@@ -587,6 +588,28 @@ class ShiftsRepository(SqlAlchemyRepository):
                 set_={**values, "updated_by": updated_by, "updated_at": func.now()},
             )
         )
+
+    async def work_bars(self, volunteer_ids: set[int]) -> dict[int, set[int]]:
+        """The bars each board member chose to work in."""
+        if not volunteer_ids:
+            return {}
+        t = shift_work_bars
+        rows = await self.fetch_all_mappings(
+            select(t.c.volunteer_id, t.c.group_id).where(t.c.volunteer_id.in_(volunteer_ids))
+        )
+        result: dict[int, set[int]] = {}
+        for row in rows:
+            result.setdefault(row["volunteer_id"], set()).add(row["group_id"])
+        return result
+
+    async def set_work_bars(self, volunteer_id: int, group_ids: set[int]) -> None:
+        t = shift_work_bars
+        await self.execute(delete(t).where(t.c.volunteer_id == volunteer_id))
+        if group_ids:
+            await self.execute(
+                insert(t),
+                [{"volunteer_id": volunteer_id, "group_id": g} for g in sorted(group_ids)],
+            )
 
     # Templates, venues and closed periods
 

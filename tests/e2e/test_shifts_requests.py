@@ -13,12 +13,13 @@ from sqlalchemy import text
 from app.db.session import current_session
 from app.domain.qualifications.tables import PlaceKind
 from app.domain.shifts.errors import (
+    InvalidInputError,
     NotFoundError,
     NotPermittedError,
     PrerequisiteNotMetError,
     WeekPublishedError,
 )
-from app.domain.shifts.models import GroupSettings, Template
+from app.domain.shifts.models import AnswerStatus, GroupSettings, Template
 from app.domain.shifts.tables import WishAnswer
 from tests.e2e.conftest import requires_e2e_database
 from tests.e2e.test_shifts_service import (
@@ -234,3 +235,30 @@ async def test_someone_on_trial_asks_only_in_their_own_bar() -> None:
         kitchen.shifts[0].places[0].place_id, NORA, ADMIN, override=True
     )
     assert result.placement.volunteer_id == NORA
+
+
+async def test_a_board_member_is_expected_to_answer_only_where_they_work() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    await _board_member(OLA)
+
+    # Not one of Stjernesalen's own: no answer is not "not answered".
+    pool = {m.volunteer_id: m for m in await service.get_pool(STJERNESALEN, WEEK, ADMIN)}
+    assert pool[OLA].answer_status is AnswerStatus.NOT_EXPECTED
+    assert pool[OLA].work_bars == []
+
+    chosen = await service.set_work_bars(OLA, [STJERNESALEN], _volunteer(OLA))
+    assert ([g.group_id for g in chosen.choices], chosen.chosen) == ([STJERNESALEN], [STJERNESALEN])
+    pool = {m.volunteer_id: m for m in await service.get_pool(STJERNESALEN, WEEK, ADMIN)}
+    assert pool[OLA].answer_status is AnswerStatus.NOT_ANSWERED
+    assert pool[OLA].work_bars == [STJERNESALEN]
+    # The bar's own members are not board members.
+    assert pool[KARI].work_bars is None
+
+
+async def test_work_bars_are_only_bars_under_the_board() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    with pytest.raises(InvalidInputError):
+        # Kari has her verv in Stjernesalen itself, not on the board.
+        await service.set_work_bars(KARI, [STJERNESALEN], _volunteer(KARI))
