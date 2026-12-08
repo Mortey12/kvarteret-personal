@@ -58,6 +58,15 @@
           </div>
         </a>
       {% endif %}
+      {% if current_user.role in ["Admin", "Gruppeadmin"] %}
+        {# /skiftlista sends the leader on to the Skiftlista board on the website. #}
+        <a class="grid min-h-40 place-items-center bg-kvarteret-red p-6 text-center text-kvarteret-surface no-underline shadow-[0_24px_48px_-28px_rgba(245,75,75,0.45)] transition hover:bg-kvarteret-red-dark" href="/skiftlista" hx-boost="false">
+          <div>
+            <h2 class="text-4xl font-light tracking-tight">Skiftlista</h2>
+            <p class="mt-2 text-sm opacity-80">Sett opp og publiser skift</p>
+          </div>
+        </a>
+      {% endif %}
     </div>
   </section>
 {% endblock %}
