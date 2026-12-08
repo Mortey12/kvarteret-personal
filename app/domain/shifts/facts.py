@@ -299,11 +299,14 @@ class Facts:
             and p["id"] not in ignore
             for p in self.placements
         )
+        # A volunteer who reported absence still answers for that shift until someone takes
+        # their place, so it keeps blocking shifts at the same time that they pick themselves.
+        # A leader who places them elsewhere has decided.
         other_spans = tuple(
             TimeSpan(p["shift_id"], p["arrives_at"] or p["starts_at"], p["leaves_at"] or p["ends_at"])
             for p in self.nearby
             if p["volunteer_id"] == volunteer_id
-            and not p["absent"]
+            and (not by_leader or not p["absent"])
             and p["shift_id"] != shift["id"]
             and p["id"] not in ignore
         )

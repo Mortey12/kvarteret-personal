@@ -344,6 +344,29 @@ async def test_a_shift_elsewhere_at_the_same_time_is_refused(session) -> None:
         await service.place_volunteer(grondahls.shifts[0].places[1].place_id, OLA, ADMIN)
 
 
+async def test_reported_absence_still_blocks_a_shift_one_picks_at_the_same_time(session) -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    await service.save_template(
+        Template(None, STJERNESALEN, 1, "Sen kveld", 4, time(22), time(2), True,
+                 [PlaceKind.SKIFTLEDER, PlaceKind.SKJENKER]),
+        ADMIN,
+    )
+    await service.generate_shifts(STJERNESALEN, WEEK, FRIDAY, ADMIN)
+    places = await _places(service)
+    kari = await service.place_volunteer(places["skjenker1"], KARI, ADMIN)
+    await service.report_absence(kari.placement.placement_id, Actor(None, volunteer_id=KARI))
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    late = next(s for s in week.shifts if s.title == "Sen kveld").places[1].place_id
+
+    # Kari still answers for her absent shift until someone takes it.
+    mine = await service.check_placement(late, KARI, Actor(None, volunteer_id=KARI))
+    assert OverlappingShiftError in [type(r) for r in mine.refusals]
+    # A leader may still place her there.
+    theirs = await service.check_placement(late, KARI, ADMIN)
+    assert OverlappingShiftError not in [type(r) for r in theirs.refusals]
+
+
 async def test_an_absent_holder_is_replaced_when_someone_takes_the_place(session) -> None:
     service = _service()
     await _setup_stjernesalen(service)
