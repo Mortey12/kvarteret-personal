@@ -239,7 +239,12 @@ class ShiftsService:
     async def get_volunteer_access(self, volunteer_id: int, actor: Actor) -> list[GroupRef]:
         self._require_self(actor, volunteer_id)
         tree = await self._tree()
-        groups = await self._own_groups(volunteer_id, oslo_day(self._clock()))
+        day = oslo_day(self._clock())
+        # With the bars whose pool group itself they hold a verv in, such as the board in
+        # Skjenkegruppen: they answer wishes and ask for shifts there.
+        groups = await self._own_groups(volunteer_id, day) | await self._pool_group_bars(
+            volunteer_id, day
+        )
         return sorted((GroupRef(g, tree[g][1]) for g in groups), key=lambda g: g.name.casefold())
 
     async def get_week(self, group_id: int, week: date, actor: Actor) -> Week:

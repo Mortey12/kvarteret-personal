@@ -161,6 +161,11 @@ async def test_a_board_member_answers_wishes_in_every_bar_of_the_pool() -> None:
     pool = {m.volunteer_id: m for m in await service.get_pool(STJERNESALEN, WEEK, ADMIN)}
     assert pool[OLA].wishes[places["shift"]] is WishAnswer.CAN
 
+    # The app lists the bar for him, so Skiftlista is not empty.
+    assert [g.group_id for g in await service.get_volunteer_access(OLA, _volunteer(OLA))] == [
+        STJERNESALEN
+    ]
+
     # It is still not his own bar: once published, he asks for a free place and never takes it.
     await service.publish_week(STJERNESALEN, WEEK, ADMIN)
     free = await service.list_free_places(OLA, WEEK, FRIDAY, _volunteer(OLA))
