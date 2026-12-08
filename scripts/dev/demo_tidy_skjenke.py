@@ -1,0 +1,134 @@
+"""One-off tidy of the hosted Skiftlista demo's Skjenkegruppen, to match the groups proposal.
+
+Hosted demo only (branch skiftlista/demo-hosted). The demo was seeded before the dev seed kept
+Skjenkegruppen to board verv, so the synthetic seed's Frivillig, Skiftleder and Gruppeleder are
+still there, held by made-up people. This moves those people where the proposal puts them and
+removes the three verv:
+
+    Frivillig in Skjenkegruppen    ->  Barista in Stjernesalen
+    Skiftleder in Skjenkegruppen   ->  Skiftleder in Stjernesalen
+    Gruppeleder in Skjenkegruppen  ->  Leder in Skjenkegruppen
+
+Each row keeps its semester and contract. A row whose person already has the new verv that
+semester is dropped instead. Safe to run again: with nothing left to move it changes nothing.
+Prints counts only, never names.
+
+    DEV_DATABASE_URL=postgresql+asyncpg://... DEV_SEED_CONFIRM=user@host:port/db \\
+    uv run python scripts/dev/demo_tidy_skjenke.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from sqlalchemy import delete, func, insert, select, update
+
+from app.config import Settings
+from app.db.session import build_database_runtime, session_scope
+from app.db.tables import assignment_roles, groups, role_assignments
+from seed_target import CONFIRM_ENV, SeedRefused, check_database_target, ensure_only_fake_people
+
+DEFAULT_URL = "postgresql+asyncpg://postgres:postgres@localhost:55432/kvarteret_personal_dev"
+SKJENKE = "Skjenkegruppen"
+# The seed's verv in Skjenkegruppen -> (group, verv) in the groups proposal.
+MOVES = {
+    "Frivillig": ("Stjernesalen", "Barista"),
+    "Skiftleder": ("Stjernesalen", "Skiftleder"),
+    "Gruppeleder": (SKJENKE, "Leder"),
+}
+
+
+async def _verv_id(session, group_id: int, name: str) -> int:
+    found = await session.scalar(
+        select(assignment_roles.c.id).where(
+            assignment_roles.c.group_id == group_id, assignment_roles.c.name == name
+        )
+    )
+    if found is not None:
+        return found
+    return await session.scalar(
+        insert(assignment_roles)
+        .values(group_id=group_id, name=name, penguin_points=2)
+        .returning(assignment_roles.c.id)
+    )
+
+
+async def tidy(database_url: str) -> dict[str, int]:
+    check_database_target(database_url, os.environ.get(CONFIRM_ENV))
+    runtime = build_database_runtime(Settings(database_url=database_url, app_env="development"))
+    counts = {"flyttet": 0, "dobbel_fjernet": 0, "verv_fjernet": 0}
+    try:
+        async with session_scope(runtime) as session:
+            await ensure_only_fake_people(session)
+            group_ids = dict(
+                (await session.execute(select(groups.c.name, groups.c.id))).all()
+            )
+            skjenke_id = group_ids.get(SKJENKE)
+            if skjenke_id is None or "Stjernesalen" not in group_ids:
+                raise SystemExit("Fant ikke Skjenkegruppen og Stjernesalen. Ingenting er gjort.")
+            for old_name, (group_name, new_name) in MOVES.items():
+                old_id = await session.scalar(
+                    select(assignment_roles.c.id).where(
+                        assignment_roles.c.group_id == skjenke_id,
+                        assignment_roles.c.name == old_name,
+                    )
+                )
+                if old_id is None:
+                    continue
+                target_group = group_ids[group_name]
+                target_id = await _verv_id(session, target_group, new_name)
+                rows = (
+                    await session.execute(
+                        select(
+                            role_assignments.c.id,
+                            role_assignments.c.volunteer_id,
+                            role_assignments.c.semester,
+                        ).where(role_assignments.c.role_id == old_id)
+                    )
+                ).all()
+                for row_id, volunteer_id, semester in rows:
+                    already = await session.scalar(
+                        select(func.count()).where(
+                            role_assignments.c.volunteer_id == volunteer_id,
+                            role_assignments.c.role_id == target_id,
+                            role_assignments.c.semester == semester,
+                        )
+                    )
+                    if already:
+                        await session.execute(
+                            delete(role_assignments).where(role_assignments.c.id == row_id)
+                        )
+                        counts["dobbel_fjernet"] += 1
+                    else:
+                        await session.execute(
+                            update(role_assignments)
+                            .where(role_assignments.c.id == row_id)
+                            .values(group_id=target_group, role_id=target_id)
+                        )
+                        counts["flyttet"] += 1
+                await session.execute(delete(assignment_roles).where(assignment_roles.c.id == old_id))
+                counts["verv_fjernet"] += 1
+    finally:
+        await runtime.aclose()
+    return counts
+
+
+def main() -> None:
+    try:
+        counts = asyncio.run(tidy(os.environ.get("DEV_DATABASE_URL", DEFAULT_URL)))
+    except SeedRefused as refusal:
+        raise SystemExit(f"Refused: {refusal}") from None
+    print(
+        f"Skjenkegruppen ryddet: {counts['flyttet']} rader flyttet, "
+        f"{counts['dobbel_fjernet']} doble rader fjernet, {counts['verv_fjernet']} gamle verv fjernet."
+    )
+
+
+if __name__ == "__main__":
+    main()
