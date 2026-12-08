@@ -546,8 +546,9 @@ class ShiftsService:
 
     async def _pool_group_bars(self, volunteer_id: int, day: date) -> set[int]:
         """Enabled bars whose pool group itself the volunteer holds a verv in, such as a board
-        verv in Skjenkegruppen. They answer wishes in draft weeks there as in their own bars, for
-        shifts they are qualified for. Not someone on trial, who stays in their own bar."""
+        verv in Skjenkegruppen. They answer wishes and take free places there as in their own
+        bars, for shifts they are qualified for. Not someone on trial, who stays in their own
+        bar."""
         if await self.repository.trials({volunteer_id}):
             return set()
         member_of = await self.repository.member_group_ids(volunteer_id, semester_of(day))
@@ -572,12 +573,14 @@ class ShiftsService:
         self, volunteer_id: int, first: date, last: date, actor: Actor
     ) -> list[FreePlace]:
         """Free places in published weeks: in the volunteer's own bars, which they take or ask
-        for, and in other bars of their pool where they have a qualification, which they ask
-        for. Each row says which (``action``)."""
+        for; in bars whose pool group itself they hold a verv in (the board), the same where they
+        have a qualification; and in other bars of their pool where they have a qualification,
+        which they ask for. Each row says which (``action``)."""
         self._require_self(actor, volunteer_id)
         today = oslo_day(self._clock())
         own = await self._own_groups(volunteer_id, today)
-        groups = await self._request_groups(volunteer_id, today)
+        board = await self._pool_group_bars(volunteer_id, today) - own
+        groups = await self._request_groups(volunteer_id, today) | board
         starts, _ = week_bounds(first)
         _, ends = week_bounds(last)
         now = self._clock()
@@ -593,12 +596,13 @@ class ShiftsService:
         for shift in shift_rows:
             if facts.week_state(shift) is not WeekState.PUBLISHED:
                 continue
-            other_bar = shift["group_id"] not in own
+            other_bar = shift["group_id"] not in own | board
             on_trial = bool(facts.trials.get(volunteer_id))
             may_ask = self._may_ask(facts, volunteer_id, shift) and (
                 not on_trial or facts.trial(volunteer_id, shift) is not None
             )
-            if other_bar and not may_ask:
+            # Outside their own bars, only shifts they are qualified for.
+            if shift["group_id"] not in own and not may_ask:
                 continue
             requested = shift["id"] in asked
             # One row per place kind on the shift, with the first free place to take.
@@ -822,10 +826,12 @@ class ShiftsService:
         return CheckResult(check.refusals, check.warnings)
 
     async def _require_own_group(self, volunteer_id: int, shift: Row) -> None:
-        """Volunteers act only on shifts in their own groups; leaders may place anyone."""
+        """Volunteers act only on shifts in their own groups, and in the bars whose pool group
+        itself they hold a verv in; leaders may place anyone."""
+        day = oslo_day(shift["starts_at"])
         if shift["group_id"] not in await self._own_groups(
-            volunteer_id, oslo_day(shift["starts_at"])
-        ):
+            volunteer_id, day
+        ) | await self._pool_group_bars(volunteer_id, day):
             raise NotPermittedError("The shift is not in the volunteer's group.")
 
     # Placing
