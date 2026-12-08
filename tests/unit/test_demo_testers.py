@@ -72,12 +72,19 @@ def test_reads_names_bars_roles_and_leaders(tmp_path: Path) -> None:
             ["Kari Nordmann", None, None, None, None, "kanskje"],
             "Rad 2: Skjenker må være ja eller nei.",
         ),
+        (
+            ["Kari Nordmann", None, None, None, None, None, "kanskje"],
+            "Rad 2: Skiftleder må være ja eller nei.",
+        ),
+        (
+            ["Kari Nordmann", "Grøndahls", "skjenker", None, None, None, "ja"],
+            "Rad 2: kolonnen Skiftleder er for kokker.",
+        ),
     ],
 )
 def test_a_bad_row_names_the_row_not_the_person(tmp_path: Path, row, message) -> None:
-    path = _sheet(
-        tmp_path, [["Navn", "Bar", "Rolle", "Leder", "Kokk", "Skjenker"], row]
-    )
+    header = ["Navn", "Bar", "Rolle", "Leder", "Kokk", "Skjenker", "Skiftleder"]
+    path = _sheet(tmp_path, [header, row])
     with pytest.raises(SheetError, match=message) as error:
         read_testers(path)
     assert "Nordmann" not in str(error.value)
@@ -144,6 +151,30 @@ def test_qualifications_follow_role_and_kokk() -> None:
     assert qualification_kinds(
         _tester(bar="Kjøkkenet", role=PlaceKind.KOKK, pours=True), 10, bars
     ) == [(PlaceKind.KOKK, 12), (PlaceKind.SKJENKER, 10)]
+    assert qualification_kinds(
+        _tester(bar="Kjøkkenet", role=PlaceKind.KOKK, leads=True), 10, bars
+    ) == [(PlaceKind.KOKK, 12), (PlaceKind.SKJENKER, 10), (PlaceKind.SKIFTLEDER, 10)]
+
+
+def test_a_kitchen_skiftleder_leads_in_the_bars_from_the_kitchen(
+    tmp_path: Path,
+) -> None:
+    path = _sheet(
+        tmp_path,
+        [
+            ["Navn", "Bar", "Rolle", "Kokk", "Skiftleder"],
+            ["Kari Nordmann", "Kjøkkenet", "kokk", None, "ja"],
+            ["Ola Hansen", "Grøndahls", "skiftleder", "ja", "ja"],
+        ],
+    )
+    kari, ola = read_testers(path)
+    assert (kari.leads, kari.cook, kari.verv_list()) == (
+        True,
+        False,
+        [("Kjøkkenet", "Kokk")],
+    )
+    # In a bar, Rolle says skiftleder already.
+    assert (ola.leads, ola.cook, ola.role) == (False, True, PlaceKind.SKIFTLEDER)
 
 
 def test_a_kitchen_skjenker_keeps_the_kitchen_as_their_group(tmp_path: Path) -> None:

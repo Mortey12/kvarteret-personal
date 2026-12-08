@@ -14,6 +14,8 @@ of the sheet is one tester; the columns, in any order, with a header row:
            own group stays the bar; the kitchen leader places them, or they ask for a shift)
     Skjenker  ja / nei: the same the other way, for a kokk in Kjøkkenet: also a skjenker in every
            bar, by qualification only, so the kitchen stays their group
+    Skiftleder  ja / nei: for a kokk in Kjøkkenet: also a skiftleder (and skjenker) in every
+           bar, by qualification only. In a bar, write skiftleder in Rolle instead
     Leder  ja / nei: a leader also logs in to the leader page (Admin in the demo)
 
 A tester becomes a volunteer with an @example.dev email made from the name, valid Brannvernkurs
@@ -29,7 +31,7 @@ A verv the demo does not have yet is made. A leader also gets a user account for
 Running it again adds the new rows, and makes Leder match the sheet for testers already there:
 ja gives them a leader account (or makes theirs Admin again), nei makes theirs Frivillig. The
 demo lets nobody change access in Admin-kontoer, so the sheet is where that happens. Other
-changes to an existing tester (Verv, Bar, Rolle, Kokk, Skjenker) are not made; the rows where the demo
+changes to an existing tester (Verv, Bar, Rolle, Kokk, Skiftleder, Skjenker) are not made; the rows where the demo
 differs from the sheet are printed by number, to change in Personal by hand.
 
 The names stay on this machine and in the demo database: the script prints counts and row numbers
@@ -148,6 +150,8 @@ class TesterRow:
     cook: bool = False
     # A kokk in Kjøkkenet also a skjenker in the bars, by qualification only.
     pours: bool = False
+    # A kokk in Kjøkkenet also a skiftleder in the bars, by qualification only.
+    leads: bool = False
 
     @property
     def name(self) -> str:
@@ -204,8 +208,13 @@ def qualification_kinds(
 ) -> list[tuple[PlaceKind, int]]:
     """(place kind, group) for each approved qualification the tester gets."""
     if tester.role is PlaceKind.KOKK:
-        kitchen = [(PlaceKind.KOKK, bar_ids[tester.bar])]
-        return kitchen + ([(PlaceKind.SKJENKER, skjenke_id)] if tester.pours else [])
+        kinds = [(PlaceKind.KOKK, bar_ids[tester.bar])]
+        # On Skjenkegruppen, so they count in every bar under it. A skiftleder is a skjenker too.
+        if tester.pours or tester.leads:
+            kinds.append((PlaceKind.SKJENKER, skjenke_id))
+        if tester.leads:
+            kinds.append((PlaceKind.SKIFTLEDER, skjenke_id))
+        return kinds
     # A skjenker qualification on Skjenkegruppen counts in every bar under it.
     kinds = [(PlaceKind.SKJENKER, skjenke_id)]
     if tester.role is PlaceKind.SKIFTLEDER:
@@ -228,7 +237,16 @@ def read_testers(path: Path) -> list[TesterRow]:
         raise SheetError("Fant ingen kolonne «Navn» i første rad.")
     column = {
         name: header.index(name)
-        for name in ("navn", "verv", "bar", "rolle", "kokk", "skjenker", "leder")
+        for name in (
+            "navn",
+            "verv",
+            "bar",
+            "rolle",
+            "kokk",
+            "skiftleder",
+            "skjenker",
+            "leder",
+        )
         if name in header
     }
     bars = {slugify(bar): bar for bar in MEMBER_VERV}
@@ -288,6 +306,14 @@ def read_testers(path: Path) -> list[TesterRow]:
         pours = get(values, "skjenker").lower()
         if pours not in YES | NO:
             raise SheetError(f"Rad {number}: Skjenker må være ja eller nei.")
+        leads = get(values, "skiftleder").lower()
+        if leads not in YES | NO:
+            raise SheetError(f"Rad {number}: Skiftleder må være ja eller nei.")
+        if leads in YES and bar != "Kjøkkenet" and role is not PlaceKind.SKIFTLEDER:
+            raise SheetError(
+                f"Rad {number}: kolonnen Skiftleder er for kokker. "
+                "I en bar skriver du skiftleder under Rolle."
+            )
         testers.append(
             TesterRow(
                 row=number,
@@ -301,6 +327,7 @@ def read_testers(path: Path) -> list[TesterRow]:
                 cook=cook in YES and bar != "Kjøkkenet",
                 # In a bar they are a skjenker already.
                 pours=pours in YES and bar == "Kjøkkenet",
+                leads=leads in YES and bar == "Kjøkkenet",
             )
         )
     return testers
@@ -575,7 +602,19 @@ def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Pat
     book = Workbook()
     page = book.active
     page.title = "Innlogging"
-    page.append(["Navn", "E-post", "Verv", "Bar", "Rolle", "Kokk", "Skjenker", "Leder"])
+    page.append(
+        [
+            "Navn",
+            "E-post",
+            "Verv",
+            "Bar",
+            "Rolle",
+            "Kokk",
+            "Skiftleder",
+            "Skjenker",
+            "Leder",
+        ]
+    )
     for tester, email, _ in results:
         page.append(
             [
@@ -585,12 +624,13 @@ def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Pat
                 tester.bar,
                 tester.role.value,
                 "ja" if tester.cook else "nei",
+                "ja" if tester.leads else "nei",
                 "ja" if tester.pours else "nei",
                 "ja" if tester.leader else "nei",
             ]
         )
-    widths = (28, 38, 24, 16, 12, 8, 10, 8)
-    for column, width in zip("ABCDEFGH", widths, strict=True):
+    widths = (28, 38, 24, 16, 12, 8, 10, 10, 8)
+    for column, width in zip("ABCDEFGHI", widths, strict=True):
         page.column_dimensions[column].width = width
     book.save(out)
     return out
@@ -627,7 +667,7 @@ def summary(run: Run) -> str:
     if run.differing_rows:
         rows = ", ".join(str(row) for row in run.differing_rows)
         lines.append(
-            f"Rad {rows}: Verv, Bar, Rolle, Kokk eller Skjenker er ikke det samme som i demoen. "
+            f"Rad {rows}: Verv, Bar, Rolle, Kokk, Skiftleder eller Skjenker er ikke det samme som i demoen. "
             "Det endrer ikke arket for folk som finnes fra før; endre det i Personal."
         )
     return "\n".join(lines)
