@@ -36,6 +36,7 @@ from app.config import Settings
 from app.db.session import build_database_runtime, session_scope
 from app.db.tables import assignment_roles, groups, role_assignments
 from app.domain.courses.tables import course_completions, courses
+from app.domain.shifts.tables import shift_templates, shifts
 from seed_target import CONFIRM_ENV, SeedRefused, check_database_target, ensure_only_fake_people
 
 DEFAULT_URL = "postgresql+asyncpg://postgres:postgres@localhost:55432/kvarteret_personal_dev"
@@ -93,6 +94,44 @@ async def _drop_skjenkekurs(session, tree: set[int]) -> int:
         )
     )
     return result.rowcount or 0
+
+
+# Halvtimen's shift was seeded as "Åpningsskift"; it is just a shift.
+RENAMED = {"Åpningsskift": "Skift"}
+# English titles for the seed's shifts, as in seed_shifts.py.
+TITLES_EN = {
+    "Dagskift": "Day shift",
+    "Kveldsskift": "Evening shift",
+    "Kjøkken": "Kitchen",
+    "Pub": "Pub",
+    "Skift": "Shift",
+}
+
+
+async def _shift_titles(session, tree: set[int]) -> int:
+    """Renames as in RENAMED and fills in English titles where none is set. The number of
+    templates and shifts changed."""
+    changed = 0
+    for table in (shift_templates, shifts):
+        for old, new in RENAMED.items():
+            result = await session.execute(
+                update(table)
+                .where(table.c.group_id.in_(tree), table.c.title == old)
+                .values(title=new)
+            )
+            changed += result.rowcount
+        for title, english in TITLES_EN.items():
+            result = await session.execute(
+                update(table)
+                .where(
+                    table.c.group_id.in_(tree),
+                    table.c.title == title,
+                    table.c.title_en.is_(None),
+                )
+                .values(title_en=english)
+            )
+            changed += result.rowcount
+    return changed
 
 
 async def tidy(database_url: str) -> dict[str, int]:
@@ -156,6 +195,7 @@ async def tidy(database_url: str) -> dict[str, int]:
                 update(groups).where(groups.c.id.in_(tree)).values(discount_tier=3)
             )
             counts["grupper_trinn_3"] = len(tree)
+            counts["skifttitler"] = await _shift_titles(session, tree)
     finally:
         await runtime.aclose()
     return counts
@@ -170,7 +210,8 @@ def main() -> None:
         f"Skjenkegruppen ryddet: {counts['flyttet']} rader flyttet, "
         f"{counts['dobbel_fjernet']} doble rader fjernet, {counts['verv_fjernet']} gamle verv fjernet, "
         f"Skjenkekurs fjernet fra {counts['skjenkekurs_fjernet']}, "
-        f"{counts['grupper_trinn_3']} grupper på rabattrinn 3."
+        f"{counts['grupper_trinn_3']} grupper på rabattrinn 3, "
+        f"{counts['skifttitler']} skift og maler fikk navn rettet eller engelsk tittel."
     )
 
 
