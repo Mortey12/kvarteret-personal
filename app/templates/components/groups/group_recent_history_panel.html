@@ -1,9 +1,52 @@
 {% from "components/shared/ui_macros.html" import volunteer_picker_card %}
 
+{% macro member_row(member, group_id, deletable) %}
+  <div class="grid gap-3 border-b border-stone-300 py-4 md:grid-cols-[minmax(0,1.8fr)_minmax(8rem,0.8fr)_minmax(9rem,0.9fr)_auto] md:items-center">
+    <div class="flex min-w-0 items-center gap-3">
+      <div class="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-sm bg-stone-300 text-sm font-semibold text-stone-600">
+        {% if member.photo_url %}
+          <img alt="{{ member.volunteer_name }}" class="h-full w-full object-cover" decoding="async" fetchpriority="low" loading="lazy" src="{{ member.photo_url }}">
+        {% else %}
+          {{ member.volunteer_name[:1] }}
+        {% endif %}
+      </div>
+      <div class="min-w-0">
+        <a class="text-lg font-medium tracking-tight text-stone-900 no-underline hover:text-kvarteret-red" href="/volunteers/{{ member.volunteer_id }}">{{ member.volunteer_name }}</a>
+        <div class="text-sm text-stone-500">{{ member.role_name or "Ingen rolle" }}</div>
+      </div>
+    </div>
+    <div class="text-sm text-stone-700">{{ member.semester_label }}</div>
+    <div class="text-sm text-stone-700">{% if member.contract_signed %}Signert kontrakt{% else %}Ikke signert{% endif %}</div>
+    {% if deletable %}
+      <div class="flex md:justify-end">
+        <form
+          action="/groups/{{ group_id }}/history/{{ member.history_id }}?_method=DELETE"
+          hx-delete="/groups/{{ group_id }}/history/{{ member.history_id }}"
+          hx-swap="none"
+          method="post"
+          hx-confirm="Slette denne historikkraden?"
+        >
+          <button class="inline-flex min-h-9 items-center justify-center bg-white px-3 text-sm font-semibold text-stone-900 shadow-sm hover:bg-stone-100" type="submit">Slett</button>
+        </form>
+      </div>
+    {% endif %}
+  </div>
+{% endmacro %}
+
+{# A line with the group's name above each part of the list, when the group has subgroups. #}
+{% macro section_line(name, href, count, note=None) %}
+  <div class="mt-6 flex items-baseline justify-between gap-3 border-b-2 border-stone-900 pb-2 first:mt-2">
+    <span class="text-xs font-semibold uppercase tracking-widest text-stone-900">
+      {% if href %}<a class="no-underline hover:text-kvarteret-red" href="{{ href }}">{{ name }}</a>{% else %}{{ name }}{% endif %}
+    </span>
+    <span class="text-sm text-stone-500">{{ count }}{% if note %} · {{ note }}{% endif %}</span>
+  </div>
+{% endmacro %}
+
 <section class="app-panel" id="group-recent-history-panel" {% if swap_oob %}hx-swap-oob="outerHTML"{% endif %}>
   <div class="mb-5 flex items-center justify-between gap-3">
     <h2 class="text-2xl font-medium tracking-tight text-stone-900">Aktive dette semesteret</h2>
-    <span class="app-badge">{{ group.recent_members|length }} rader</span>
+    <span class="app-badge">{{ group.recent_members|length + (group.subgroups | map(attribute="members") | map("length") | sum) }} rader</span>
   </div>
 
   {% if can_manage_group %}
@@ -52,39 +95,23 @@
   {% endif %}
 
   <div class="grid gap-0">
+    {% if group.subgroups %}
+      {{ section_line(group.name, None, group.recent_members | length) }}
+    {% endif %}
     {% for member in group.recent_members %}
-      <div class="grid gap-3 border-b border-stone-300 py-4 md:grid-cols-[minmax(0,1.8fr)_minmax(8rem,0.8fr)_minmax(9rem,0.9fr)_auto] md:items-center">
-        <div class="flex min-w-0 items-center gap-3">
-          <div class="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-sm bg-stone-300 text-sm font-semibold text-stone-600">
-            {% if member.photo_url %}
-              <img alt="{{ member.volunteer_name }}" class="h-full w-full object-cover" decoding="async" fetchpriority="low" loading="lazy" src="{{ member.photo_url }}">
-            {% else %}
-              {{ member.volunteer_name[:1] }}
-            {% endif %}
-          </div>
-          <div class="min-w-0">
-            <a class="text-lg font-medium tracking-tight text-stone-900 no-underline hover:text-kvarteret-red" href="/volunteers/{{ member.volunteer_id }}">{{ member.volunteer_name }}</a>
-            <div class="text-sm text-stone-500">{{ member.role_name or "Ingen rolle" }}</div>
-          </div>
-        </div>
-        <div class="text-sm text-stone-700">{{ member.semester_label }}</div>
-        <div class="text-sm text-stone-700">{% if member.contract_signed %}Signert kontrakt{% else %}Ikke signert{% endif %}</div>
-        {% if can_manage_group %}
-          <div class="flex md:justify-end">
-            <form
-              action="/groups/{{ group.group_id }}/history/{{ member.history_id }}?_method=DELETE"
-              hx-delete="/groups/{{ group.group_id }}/history/{{ member.history_id }}"
-              hx-swap="none"
-              method="post"
-              hx-confirm="Slette denne historikkraden?"
-            >
-              <button class="inline-flex min-h-9 items-center justify-center bg-white px-3 text-sm font-semibold text-stone-900 shadow-sm hover:bg-stone-100" type="submit">Slett</button>
-            </form>
-          </div>
-        {% endif %}
-      </div>
+      {{ member_row(member, group.group_id, can_manage_group) }}
     {% else %}
-      <p class="text-sm text-stone-600">Ingen aktive medlemmer dette semesteret.</p>
+      <p class="py-4 text-sm text-stone-600">Ingen aktive medlemmer dette semesteret.</p>
+    {% endfor %}
+    {# A verv in a subgroup also makes one a member here; they are added and removed in the
+       subgroup itself, so these rows have no Slett. #}
+    {% for subgroup in group.subgroups %}
+      {{ section_line(subgroup.name, "/groups/" ~ subgroup.group_id, subgroup.members | length, "endres i undergruppen") }}
+      {% for member in subgroup.members %}
+        {{ member_row(member, subgroup.group_id, false) }}
+      {% else %}
+        <p class="py-4 text-sm text-stone-600">Ingen aktive medlemmer dette semesteret.</p>
+      {% endfor %}
     {% endfor %}
   </div>
 </section>
