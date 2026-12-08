@@ -34,9 +34,9 @@ Running it again adds the new rows, and makes Leder match the sheet for testers 
 ja gives them a leader account (or makes theirs Admin again), nei makes theirs Frivillig. The
 demo lets nobody change access in Admin-kontoer, so the sheet is where that happens. It also
 makes an existing tester's verv in Skjenkegruppen and its bars match Verv, Bar and Rolle, this
-semester and the next, since the demo lets nobody remove a verv by hand. Their qualifications
-(Rolle, Kokk, Skiftleder, Skjenker) are not changed; the rows where those differ are printed by
-number, to change on the leader page.
+semester and the next, since the demo lets nobody remove a verv by hand, and adds the
+qualifications Rolle, Kokk, Skiftleder and Skjenker give. Qualifications the sheet does not give
+are left; their rows are printed by number, to remove on the leader page if wrong.
 
 The names stay on this machine and in the demo database: the script prints counts and row numbers
 only, and writes who logs in with which email next to the sheet, as "<sheet>-innlogging.xlsx".
@@ -387,6 +387,12 @@ async def _verv_id(session, group_id: int, name: str, now: datetime) -> int:
         )
     )
     if found is not None:
+        if name in VERV_POINTS:
+            await session.execute(
+                update(assignment_roles)
+                .where(assignment_roles.c.id == found)
+                .values(penguin_points=VERV_POINTS[name])
+            )
         return found
     return await session.scalar(
         insert(assignment_roles)
@@ -423,10 +429,13 @@ async def _check_existing(
     skjenke_id: int,
     bar_ids: dict[str, int],
     now: datetime,
+    service: QualificationsService,
+    actor,
 ) -> tuple[bool, bool, bool]:
-    """Makes Leder and the verv in Skjenke match the sheet.
+    """Makes Leder and the verv in Skjenke match the sheet, and adds the qualifications it gives.
 
-    Returns (leader changed, verv changed, qualifications differ).
+    Returns (leader changed, verv or qualifications changed, holds qualifications the sheet
+    does not give, which are left as they are).
     """
     role = await session.scalar(
         select(user_accounts.c.role).where(user_accounts.c.email == email)
@@ -495,11 +504,19 @@ async def _check_existing(
             )
         ).all()
     }
-    wanted_kinds = {
-        (kind.value, group_id)
-        for kind, group_id in qualification_kinds(tester, skjenke_id, bar_ids)
-    }
-    return change is not None, verv_changed, held_kinds != wanted_kinds
+    wanted = qualification_kinds(tester, skjenke_id, bar_ids)
+    wanted_kinds = {(kind.value, group_id) for kind, group_id in wanted}
+    for kind, group_id in wanted:
+        if (kind.value, group_id) not in held_kinds:
+            await service.set_qualification(
+                volunteer_id=volunteer_id,
+                place_kind=kind,
+                group_id=group_id,
+                status=QualificationStatus.APPROVED,
+                actor=actor,
+            )
+            verv_changed = True
+    return change is not None, verv_changed, bool(held_kinds - wanted_kinds)
 
 
 async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
@@ -588,6 +605,8 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
                         skjenke_id=skjenke_id,
                         bar_ids=bar_ids,
                         now=now,
+                        service=service,
+                        actor=actor,
                     )
                 leader_changes += changed
                 verv_fixed += fixed
@@ -721,13 +740,13 @@ def summary(run: Run) -> str:
     lines = [
         f"{len(added)} nye testere, {len(run.results) - len(added)} fantes fra før, "
         f"{sum(1 for t, _, _ in added if t.leader)} nye ledere, "
-        f"{run.leader_changes} endret Leder, {run.verv_fixed} fikk vervene rettet etter arket."
+        f"{run.leader_changes} endret Leder, {run.verv_fixed} fikk verv eller kvalifikasjoner rettet etter arket."
     ]
     if run.differing_rows:
         rows = ", ".join(str(row) for row in run.differing_rows)
         lines.append(
-            f"Rad {rows}: Rolle, Kokk, Skiftleder eller Skjenker er ikke det samme som i demoen. "
-            "Det endrer ikke arket for folk som finnes fra før; endre det på ledersiden."
+            f"Rad {rows}: har kvalifikasjoner arket ikke gir. De står som de er; "
+            "fjern dem på ledersiden om de er feil."
         )
     return "\n".join(lines)
 
