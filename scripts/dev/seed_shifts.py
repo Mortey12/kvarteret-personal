@@ -74,6 +74,7 @@ from seed_synthetic import DEV_ADMIN_EMAIL, FIRST_NAMES, LAST_NAMES
 from seed_target import CONFIRM_ENV, SeedRefused, check_database_target, ensure_only_fake_people
 
 WEEKS = 10
+SKJENKE_TIER = 3
 PAST_WEEKS = 4
 SL, SK, KOKK = PlaceKind.SKIFTLEDER, PlaceKind.SKJENKER, PlaceKind.KOKK
 CALM_BAR = "Stjernesalen"
@@ -173,6 +174,10 @@ async def _insert_structure(session, rng, skjenke_id, semesters, today) -> dict[
     """Subgroups, verv, venues, members and courses: other modules' fake data, inserted directly."""
     now = datetime.now(UTC)
     await _skjenke_board_only(session, skjenke_id)
+    # Everyone in Skjenkegruppen, bars and kitchen too, is on rabattrinn 3.
+    await session.execute(
+        update(groups).where(groups.c.id == skjenke_id).values(discount_tier=SKJENKE_TIER)
+    )
     plan: dict[str, dict] = {}
     for bar in BARS:
         group_id = await session.scalar(
@@ -183,6 +188,7 @@ async def _insert_structure(session, rng, skjenke_id, semesters, today) -> dict[
                 is_active=True,
                 active_through_semester=20991,
                 parent_group_id=skjenke_id,
+                discount_tier=SKJENKE_TIER,
                 created_at=now,
             )
             .returning(groups.c.id)
