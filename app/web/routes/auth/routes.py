@@ -75,8 +75,12 @@ def _app_login_response(request, *, error=None, message=None, next_path='/', cod
 @router.post('/login/app/code')
 async def request_app_login_code(
     request: Request, email: str = Form(...), next: str = Form(default='/'),
-    service=Depends(get_mobile_card_service),
+    service=Depends(get_mobile_card_service), settings=Depends(get_settings),
 ):
+    if demo_login_enabled(settings) and is_demo_email(email):
+        # The demo sends nothing: a leader types the leader code instead.
+        return _app_login_response(request, message='Demoen sender ingen e-post. Skriv lederkoden du har fått.',
+                                   code_email=email.strip().lower(), next_path=next)
     try:
         await service.request_access_code(email, source_key=client_ip_from_request(request), personal_login=True)
     except (MobileCardPersonNotFoundError, MobileCardDuplicatePersonError):
@@ -95,10 +99,19 @@ async def app_login(
     session_store=Depends(get_session_store), settings=Depends(get_settings),
     session_cookie_signer=Depends(get_session_cookie_signer),
     current_user=Depends(get_current_user),
+    rate_limiter: RateLimiter = Depends(get_rate_limiter), demo_guard=Depends(get_demo_guard),
+    auth_repository=Depends(get_auth_repository),
 ):
     # A retried form must not turn a successful login into a used-code error.
     if current_user is not None and current_user.email.strip().casefold() == email.strip().casefold():
         return RedirectResponse(_safe_login_redirect(next), status_code=303)
+    if demo_login_enabled(settings) and is_demo_email(email):
+        # Hosted demo: the leader code instead of an emailed code (see /login/demo).
+        return await demo_leader_login(
+            request, access_code=access_code, next=next, email=email, settings=settings,
+            rate_limiter=rate_limiter, demo_guard=demo_guard, auth_repository=auth_repository,
+            session_store=session_store, session_cookie_signer=session_cookie_signer,
+        )
     try:
         mobile_session = await service.create_session(email, access_code, source_key=client_ip_from_request(request))
         subject = service.sessions.decode_token(mobile_session.session_token)
@@ -141,6 +154,8 @@ async def demo_leader_login(
     if not demo_login_enabled(settings):
         raise HTTPException(status_code=404)
     login_email = email.strip().lower() or DEMO_LEADER_EMAIL
+    # With an email, an error keeps the code box open for that email, as in the app-user login.
+    code_email = email.strip().lower() or None
     client_ip = client_ip_from_request(request)
     throttle_keys = [f"login:account:{login_email}"] + ([f"login:ip:{client_ip}"] if client_ip else [])
     try:
@@ -148,13 +163,13 @@ async def demo_leader_login(
             await rate_limiter.hit(key, limit=settings.login_attempt_limit,
                                    window_seconds=settings.login_attempt_window_seconds)
     except RateLimitExceeded:
-        return _app_login_response(request, error='For mange forsøk. Prøv igjen senere.', status_code=429, next_path=next)
+        return _app_login_response(request, error='For mange forsøk. Prøv igjen senere.', status_code=429, code_email=code_email, next_path=next)
     if not demo_code_matches(settings, access_code):
-        return _app_login_response(request, error='Feil demokode.', status_code=401, next_path=next)
+        return _app_login_response(request, error='Feil lederkode.', status_code=401, code_email=code_email, next_path=next)
     try:
         await demo_guard.ensure_only_fake_people()
     except DemoLoginRefused:
-        return _app_login_response(request, error='Demo-innlogging er stengt.', status_code=503, next_path=next)
+        return _app_login_response(request, error='Demo-innlogging er stengt.', status_code=503, code_email=code_email, next_path=next)
     account = (
         await auth_repository.get_user_account_by_identifier(login_email)
         if is_demo_email(login_email)
@@ -166,7 +181,7 @@ async def demo_leader_login(
         or account.role not in (UserRole.ADMIN, UserRole.GROUP_ADMIN)
     ):
         return _app_login_response(request, error='Fant ingen demo-leder med den e-posten.',
-                                   status_code=401, next_path=next)
+                                   status_code=401, code_email=code_email, next_path=next)
     session = await session_store.create_session(auth_user_id=account.auth_user_id, user_account_id=account.id,
         ip_address=client_ip, user_agent=request.headers.get('user-agent'))
     response = RedirectResponse(_safe_login_redirect(next), status_code=303)

@@ -49,7 +49,9 @@ from app.web.csrf import (
     CSRF_HEADER_NAME,
     CsrfTokenService,
 )
+from app.web.demo_limits import install_demo_limits
 from app.web.router import web_router
+from app.auth.demo_login import demo_login_enabled
 
 logger = get_logger(__name__)
 
@@ -62,6 +64,8 @@ def create_app(container=None) -> FastAPI:
     app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
     _install_security_headers(app)
+    if demo_login_enabled(resolved_container.settings):
+        install_demo_limits(app)
     _install_method_override_middleware(app)
     _install_csrf_middleware(app, resolved_container)
     _install_auth_context_middleware(app, resolved_container)

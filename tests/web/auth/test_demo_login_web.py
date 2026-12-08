@@ -76,10 +76,14 @@ def test_off_by_default_there_is_no_demo_login_or_banner(disabled):
     fakes.sessions.create_session.assert_not_awaited()
 
 
-def test_the_login_page_shows_the_demo_form_and_banner(enabled):
+def test_the_login_page_looks_like_the_real_one_with_a_demo_note(enabled):
     client, _ = enabled
     page = client.get("/login")
-    assert 'action="/login/demo"' in page.text
+    assert 'action="/login/app/code"' in page.text
+    assert "Det sendes ingen e-post" in page.text
+    # No password login and no separate demo box in the demo.
+    assert 'name="password"' not in page.text
+    assert 'action="/login/demo"' not in page.text
     assert "data-demo-banner" in page.text
     assert "Demo, falske data" in page.text
     assert CODE not in page.text
@@ -134,7 +138,8 @@ def test_a_tester_who_leads_logs_in_with_their_own_demo_account(enabled):
 
 def test_a_real_email_is_never_looked_up(enabled):
     client, fakes = enabled
-    assert _post(client, email="leder@kvarteret.no").status_code == 401
+    # The demo limits refuse a real email before the login even runs.
+    assert _post(client, email="leder@kvarteret.no").status_code == 403
     fakes.accounts.get_user_account_by_identifier.assert_not_awaited()
     fakes.sessions.create_session.assert_not_awaited()
 
@@ -167,3 +172,43 @@ def test_the_banner_shows_on_leader_pages_only_when_enabled(on):
     page = client.get("/")
     assert page.status_code == 200
     assert ("data-demo-banner" in page.text) is on
+
+
+def test_asking_for_a_code_with_a_demo_email_sends_nothing(enabled):
+    client, _ = enabled
+    response = client.post(
+        "/login/app/code", data={"email": "Demo.Leder@example.dev"}, headers=csrf_headers(client)
+    )
+    assert response.status_code == 200
+    assert "Demoen sender ingen e-post" in response.text
+    assert "Lederkode" in response.text
+    assert 'value="demo.leder@example.dev"' in response.text
+
+
+def _app_login(client, code: str = CODE, email: str = "demo.leder@example.dev"):
+    return client.post(
+        "/login/app",
+        data={"email": email, "access_code": code, "next": "/"},
+        headers=csrf_headers(client),
+        follow_redirects=False,
+    )
+
+
+def test_the_app_user_login_takes_the_leader_code_in_the_demo(enabled):
+    client, fakes = enabled
+    response = _app_login(client)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    fakes.accounts.get_user_account_by_identifier.assert_awaited_with("demo.leder@example.dev")
+    fakes.sessions.create_session.assert_awaited_once()
+
+
+@pytest.mark.parametrize("code", ["feil-kode-0000", APP_CODE])
+def test_the_app_user_login_refuses_anything_but_the_leader_code(enabled, code):
+    client, fakes = enabled
+    response = _app_login(client, code=code)
+    assert response.status_code == 401
+    assert "Feil lederkode." in response.text
+    # The code box stays open for the same email.
+    assert "Lederkode" in response.text
+    fakes.sessions.create_session.assert_not_awaited()
