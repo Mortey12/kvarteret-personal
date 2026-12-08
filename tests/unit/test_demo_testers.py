@@ -332,3 +332,8 @@ def test_a_verv_that_does_not_fit_the_bar_names_the_row(
     with pytest.raises(SheetError, match=message) as error:
         read_testers(_sheet(tmp_path, [["Navn", "Verv", "Bar"], row]))
     assert "Nordmann" not in str(error.value)
+
+
+def test_summary_counts_linked_leaders():
+    run = Run([], 0, [], 0, linked=2)
+    assert "2 ledere ble koblet til sin frivilligprofil." in summary(run)

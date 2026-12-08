@@ -200,6 +200,8 @@ class Run:
     differing_rows: list[int]
     # Existing testers whose verv were made to match the sheet.
     verv_fixed: int = 0
+    # Leader accounts newly linked to their volunteer profile.
+    linked: int = 0
 
 
 def leader_change(wanted: bool, role: str | None) -> UserRole | None:
@@ -419,6 +421,25 @@ async def _give_leader_account(tester: TesterRow, email: str) -> None:
     )
 
 
+async def _link_account(session, email: str, volunteer_id: int) -> bool:
+    """Links a leader account to the tester's volunteer profile, so the board knows their own
+    bar and opens on it. True when a link was made."""
+    # One account per profile: leave it if another account has it already.
+    if await session.scalar(
+        select(user_accounts.c.id).where(user_accounts.c.volunteer_id == volunteer_id)
+    ):
+        return False
+    result = await session.execute(
+        update(user_accounts)
+        .where(
+            user_accounts.c.email == email,
+            user_accounts.c.volunteer_id.is_(None),
+        )
+        .values(volunteer_id=volunteer_id)
+    )
+    return bool(result.rowcount)
+
+
 async def _check_existing(
     session,
     tester: TesterRow,
@@ -533,6 +554,7 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
     leader_changes = 0
     differing_rows: list[int] = []
     verv_fixed = 0
+    linked = 0
     try:
         async with session_scope(runtime) as session:
             await ensure_only_fake_people(session)
@@ -608,6 +630,8 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
                         service=service,
                         actor=actor,
                     )
+                async with session_scope(runtime) as session:
+                    linked += await _link_account(session, same, existing[same][0])
                 leader_changes += changed
                 verv_fixed += fixed
                 if differs:
@@ -667,11 +691,13 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
                     )
                 if tester.leader:
                     await _give_leader_account(tester, email)
+            async with session_scope(runtime) as session:
+                linked += await _link_account(session, email, volunteer_id)
             existing[email] = (volunteer_id, tester.first_name, tester.last_name)
             results.append((tester, email, True))
     finally:
         await runtime.aclose()
-    return Run(results, leader_changes, differing_rows, verv_fixed)
+    return Run(results, leader_changes, differing_rows, verv_fixed, linked)
 
 
 def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Path:
@@ -742,6 +768,8 @@ def summary(run: Run) -> str:
         f"{sum(1 for t, _, _ in added if t.leader)} nye ledere, "
         f"{run.leader_changes} endret Leder, {run.verv_fixed} fikk verv eller kvalifikasjoner rettet etter arket."
     ]
+    if run.linked:
+        lines.append(f"{run.linked} ledere ble koblet til sin frivilligprofil.")
     if run.differing_rows:
         rows = ", ".join(str(row) for row in run.differing_rows)
         lines.append(
