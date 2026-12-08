@@ -116,9 +116,8 @@ BOARD_VERV: dict[str, str | None] = {
     "Rekrutteringsansvarlig": SKJENKE,
     "Sosialansvarlig": SKJENKE,
     "Innkjøpsansvarlig": SKJENKE,
-    # Vara is on the board but counts as an ordinary member: their only verv, in Skjenkegruppen,
-    # worth what a member verv is worth. Like a board verv with Bar empty, they have no bar of
-    # their own; Bar, if written, is ignored.
+    # Vara is on the board, worth what a member verv is worth. Like any board verv, Bar empty
+    # means on the board only, and a Bar makes them a member there too.
     "Vara": SKJENKE,
     "Leder av Stjernesalen": "Stjernesalen",
     "Leder av Grøndahls": "Grøndahls",
@@ -298,7 +297,7 @@ def read_testers(path: Path) -> list[TesterRow]:
                 )
         verv_bar = BOARD_VERV[verv] if verv is not None else None
         bar: str | None
-        if verv_bar == SKJENKE and (not get(values, "bar") or verv == "Vara"):
+        if verv_bar == SKJENKE and not get(values, "bar"):
             # A board verv in Skjenkegruppen and no bar: on the board only.
             bar = None
         else:
