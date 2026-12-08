@@ -32,9 +32,11 @@ A verv the demo does not have yet is made. A leader also gets a user account for
 
 Running it again adds the new rows, and makes Leder match the sheet for testers already there:
 ja gives them a leader account (or makes theirs Admin again), nei makes theirs Frivillig. The
-demo lets nobody change access in Admin-kontoer, so the sheet is where that happens. Other
-changes to an existing tester (Verv, Bar, Rolle, Kokk, Skiftleder, Skjenker) are not made; the rows where the demo
-differs from the sheet are printed by number, to change in Personal by hand.
+demo lets nobody change access in Admin-kontoer, so the sheet is where that happens. It also
+makes an existing tester's verv in Skjenkegruppen and its bars match Verv, Bar and Rolle, this
+semester and the next, since the demo lets nobody remove a verv by hand. Their qualifications
+(Rolle, Kokk, Skiftleder, Skjenker) are not changed; the rows where those differ are printed by
+number, to change on the leader page.
 
 The names stay on this machine and in the demo database: the script prints counts and row numbers
 only, and writes who logs in with which email next to the sheet, as "<sheet>-innlogging.xlsx".
@@ -60,7 +62,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from openpyxl import Workbook, load_workbook
-from sqlalchemy import and_, insert, select, update
+from sqlalchemy import and_, delete, insert, select, update
 
 from app.auth.dev_auth import dev_auth_user_id
 from app.auth.roles import UserRole
@@ -191,6 +193,8 @@ class Run:
     leader_changes: int
     # Rows of existing testers whose verv or qualifications differ from the sheet.
     differing_rows: list[int]
+    # Existing testers whose verv were made to match the sheet.
+    verv_fixed: int = 0
 
 
 def leader_change(wanted: bool, role: str | None) -> UserRole | None:
@@ -411,12 +415,15 @@ async def _check_existing(
     email: str,
     volunteer_id: int,
     *,
-    semester: str,
+    semesters: list[str],
     skjenke_id: int,
     bar_ids: dict[str, int],
     now: datetime,
-) -> tuple[bool, bool]:
-    """Makes Leder match the sheet. Returns (leader changed, verv or qualifications differ)."""
+) -> tuple[bool, bool, bool]:
+    """Makes Leder and the verv in Skjenke match the sheet.
+
+    Returns (leader changed, verv changed, qualifications differ).
+    """
     role = await session.scalar(
         select(user_accounts.c.role).where(user_accounts.c.email == email)
     )
@@ -429,26 +436,46 @@ async def _check_existing(
             .where(user_accounts.c.email == email)
             .values(role=change.value, updated_at=now)
         )
-    held_verv = {
-        tuple(row)
-        for row in (
-            await session.execute(
-                select(groups.c.name, assignment_roles.c.name)
-                .select_from(
-                    role_assignments.join(
-                        groups, groups.c.id == role_assignments.c.group_id
-                    ).join(
-                        assignment_roles,
-                        assignment_roles.c.id == role_assignments.c.role_id,
+    group_ids = {**bar_ids, SKJENKE: skjenke_id}
+    wanted = {
+        (group_ids[group], await _verv_id(session, group_ids[group], name, now))
+        for group, name in tester.verv_list()
+    }
+    verv_changed = False
+    for semester in semesters:
+        held = {
+            row.id: (row.group_id, row.role_id)
+            for row in (
+                await session.execute(
+                    select(
+                        role_assignments.c.id,
+                        role_assignments.c.group_id,
+                        role_assignments.c.role_id,
+                    ).where(
+                        role_assignments.c.volunteer_id == volunteer_id,
+                        role_assignments.c.semester == semester,
+                        role_assignments.c.group_id.in_(list(group_ids.values())),
                     )
                 )
-                .where(
-                    role_assignments.c.volunteer_id == volunteer_id,
-                    role_assignments.c.semester == semester,
+            ).all()
+        }
+        extra = [row_id for row_id, verv in held.items() if verv not in wanted]
+        if extra:
+            await session.execute(
+                delete(role_assignments).where(role_assignments.c.id.in_(extra))
+            )
+        for group_id, verv_id in wanted - set(held.values()):
+            await session.execute(
+                insert(role_assignments).values(
+                    volunteer_id=volunteer_id,
+                    group_id=group_id,
+                    role_id=verv_id,
+                    semester=semester,
+                    contract_signed=True,
+                    created_at=now,
                 )
             )
-        ).all()
-    }
+        verv_changed = verv_changed or bool(extra) or bool(wanted - set(held.values()))
     held_kinds = {
         tuple(row)
         for row in (
@@ -468,8 +495,7 @@ async def _check_existing(
         (kind.value, group_id)
         for kind, group_id in qualification_kinds(tester, skjenke_id, bar_ids)
     }
-    differs = held_verv != set(tester.verv_list()) or held_kinds != wanted_kinds
-    return change is not None, differs
+    return change is not None, verv_changed, held_kinds != wanted_kinds
 
 
 async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
@@ -485,6 +511,7 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
     results: list[tuple[TesterRow, str, bool]] = []
     leader_changes = 0
     differing_rows: list[int] = []
+    verv_fixed = 0
     try:
         async with session_scope(runtime) as session:
             await ensure_only_fake_people(session)
@@ -548,17 +575,18 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
             )
             if same is not None:
                 async with session_scope(runtime) as session:
-                    changed, differs = await _check_existing(
+                    changed, fixed, differs = await _check_existing(
                         session,
                         tester,
                         same,
                         existing[same][0],
-                        semester=semesters[0],
+                        semesters=semesters,
                         skjenke_id=skjenke_id,
                         bar_ids=bar_ids,
                         now=now,
                     )
                 leader_changes += changed
+                verv_fixed += fixed
                 if differs:
                     differing_rows.append(tester.row)
                 results.append((tester, same, False))
@@ -620,7 +648,7 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> Run:
             results.append((tester, email, True))
     finally:
         await runtime.aclose()
-    return Run(results, leader_changes, differing_rows)
+    return Run(results, leader_changes, differing_rows, verv_fixed)
 
 
 def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Path:
@@ -689,13 +717,13 @@ def summary(run: Run) -> str:
     lines = [
         f"{len(added)} nye testere, {len(run.results) - len(added)} fantes fra før, "
         f"{sum(1 for t, _, _ in added if t.leader)} nye ledere, "
-        f"{run.leader_changes} endret Leder."
+        f"{run.leader_changes} endret Leder, {run.verv_fixed} fikk vervene rettet etter arket."
     ]
     if run.differing_rows:
         rows = ", ".join(str(row) for row in run.differing_rows)
         lines.append(
-            f"Rad {rows}: Verv, Bar, Rolle, Kokk, Skiftleder eller Skjenker er ikke det samme som i demoen. "
-            "Det endrer ikke arket for folk som finnes fra før; endre det i Personal."
+            f"Rad {rows}: Rolle, Kokk, Skiftleder eller Skjenker er ikke det samme som i demoen. "
+            "Det endrer ikke arket for folk som finnes fra før; endre det på ledersiden."
         )
     return "\n".join(lines)
 

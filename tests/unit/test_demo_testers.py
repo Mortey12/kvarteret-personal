@@ -202,9 +202,13 @@ def test_the_summary_gives_counts_and_rows_never_names() -> None:
         ],
         leader_changes=1,
         differing_rows=[3],
+        verv_fixed=1,
     )
     text = summary(run)
-    assert "1 nye testere, 1 fantes fra før, 1 nye ledere, 1 endret Leder." in text
+    assert (
+        "1 nye testere, 1 fantes fra før, 1 nye ledere, 1 endret Leder, "
+        "1 fikk vervene rettet etter arket." in text
+    )
     assert "Rad 3:" in text
     assert "Nordmann" not in text
 
