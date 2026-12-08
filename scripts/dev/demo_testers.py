@@ -4,13 +4,23 @@ Hosted demo only (branch skiftlista/demo-hosted, never for Kvarteret's real depl
 of the sheet is one tester; the columns, in any order, with a header row:
 
     Navn   the full name, as it shows on the board ("Kari Nordmann")
-    Bar    Stjernesalen, Kjøkkenet, Grøndahls or Halvtimen; empty means Stjernesalen
-    Rolle  skiftleder, skjenker or kokk (kokk only in Kjøkkenet); empty means skjenker
+    Verv   the board verv the tester holds, as in the groups proposal (see BOARD_VERV); empty
+           means none
+    Bar    Stjernesalen, Kjøkkenet, Grøndahls or Halvtimen: where the tester works shifts; empty
+           means the bar of a bar's own board verv, else Stjernesalen
+    Rolle  skiftleder, skjenker or kokk (kokk only in Kjøkkenet); empty means kokk in Kjøkkenet,
+           else skjenker
     Leder  ja / nei: a leader also logs in to the leader page (Admin in the demo)
 
-A tester becomes a volunteer with an @example.dev email made from the name, a verv in the bar this
-semester and the next, valid Brannvernkurs and Skjenkekurs, and an approved qualification (a
-skiftleder is also an approved skjenker). A leader also gets a user account for /login/demo.
+A tester becomes a volunteer with an @example.dev email made from the name, valid Brannvernkurs
+and Skjenkekurs, and an approved qualification (a skiftleder is also an approved skjenker). Their
+verv, this semester and the next, follow the groups proposal under review:
+- A board verv sits in Skjenkegruppen, or in the bar for a bar's own board verv. Those also get
+  "Styremedlem Skjenke" in Skjenkegruppen.
+- The bar's own verv (Skiftleder, or the member verv such as Barista) makes the bar their own,
+  so they take and answer shifts there. A tester whose board verv already sits in the bar gets
+  no second verv there.
+A verv the demo does not have yet is made. A leader also gets a user account for /login/demo.
 Running it again adds only new rows.
 
 The names stay on this machine and in the demo database: the script prints counts and row numbers
@@ -58,9 +68,16 @@ from app.domain.qualifications.service import QualificationsService
 from app.domain.qualifications.tables import PlaceKind, QualificationStatus
 from app.domain.shifts.facts import semester_of
 from app.shared.slugs import slugify
-from seed_target import CONFIRM_ENV, SeedRefused, check_database_target, ensure_only_fake_people
+from seed_target import (
+    CONFIRM_ENV,
+    SeedRefused,
+    check_database_target,
+    ensure_only_fake_people,
+)
 
-DEFAULT_URL = "postgresql+asyncpg://postgres:postgres@localhost:55432/kvarteret_personal_dev"
+DEFAULT_URL = (
+    "postgresql+asyncpg://postgres:postgres@localhost:55432/kvarteret_personal_dev"
+)
 FAKE_DOMAIN = "@example.dev"
 DEFAULT_BAR = "Stjernesalen"
 # The verv a bar's ordinary members have, as in seed_shifts.py.
@@ -70,7 +87,31 @@ MEMBER_VERV = {
     "Grøndahls": "Pubdyr",
     "Halvtimen": "Halvtimen-skjenker",
 }
-ROLES = {"skiftleder": PlaceKind.SKIFTLEDER, "skjenker": PlaceKind.SKJENKER, "kokk": PlaceKind.KOKK}
+SKJENKE = "Skjenkegruppen"
+# The board verv in the groups proposal (awaiting review), and the group each sits in. None means
+# the bar in the row's Bar column, one of PERSONNEL_BARS.
+BOARD_VERV: dict[str, str | None] = {
+    "Leder": SKJENKE,
+    "Nestleder": SKJENKE,
+    "Økonomiansvarlig": SKJENKE,
+    "Rekrutteringsansvarlig": SKJENKE,
+    "Sosialansvarlig": SKJENKE,
+    "Innkjøpsansvarlig": SKJENKE,
+    "Vara": SKJENKE,
+    "Leder av Stjernesalen": "Stjernesalen",
+    "Leder av Grøndahls": "Grøndahls",
+    "Leder av Halvtimen": "Halvtimen",
+    "Kokkeleder": "Kjøkkenet",
+    "Personalansvarlig": None,
+}
+PERSONNEL_BARS = ("Stjernesalen", "Grøndahls")
+# For those whose board verv sits in a bar or the kitchen.
+BOARD_MEMBER_VERV = "Styremedlem Skjenke"
+ROLES = {
+    "skiftleder": PlaceKind.SKIFTLEDER,
+    "skjenker": PlaceKind.SKJENKER,
+    "kokk": PlaceKind.KOKK,
+}
 YES = {"ja", "j", "yes", "y", "x", "1", "true"}
 NO = {"", "nei", "n", "no", "0", "false"}
 
@@ -87,10 +128,34 @@ class TesterRow:
     bar: str
     role: PlaceKind
     leader: bool
+    verv: str | None = None
 
     @property
     def name(self) -> str:
         return f"{self.first_name} {self.last_name}".strip()
+
+    @property
+    def board_group(self) -> str | None:
+        """The group the board verv sits in."""
+        if self.verv is None:
+            return None
+        return BOARD_VERV[self.verv] or self.bar
+
+    def verv_list(self) -> list[tuple[str, str]]:
+        """(group, verv) for each verv the tester holds."""
+        held: list[tuple[str, str]] = []
+        if self.board_group != self.bar:
+            work = (
+                "Skiftleder"
+                if self.role is PlaceKind.SKIFTLEDER
+                else MEMBER_VERV[self.bar]
+            )
+            held.append((self.bar, work))
+        if self.verv is not None and self.board_group is not None:
+            held.append((self.board_group, self.verv))
+            if self.board_group != SKJENKE:
+                held.append((SKJENKE, BOARD_MEMBER_VERV))
+        return held
 
 
 def _cell(value: object) -> str:
@@ -104,8 +169,13 @@ def read_testers(path: Path) -> list[TesterRow]:
     header = [_cell(v).lower() for v in next(rows, ())]
     if "navn" not in header:
         raise SheetError("Fant ingen kolonne «Navn» i første rad.")
-    column = {name: header.index(name) for name in ("navn", "bar", "rolle", "leder") if name in header}
+    column = {
+        name: header.index(name)
+        for name in ("navn", "verv", "bar", "rolle", "leder")
+        if name in header
+    }
     bars = {slugify(bar): bar for bar in MEMBER_VERV}
+    board_verv = {slugify(verv): verv for verv in BOARD_VERV}
 
     def get(values: tuple, name: str) -> str:
         index = column.get(name)
@@ -119,14 +189,39 @@ def read_testers(path: Path) -> list[TesterRow]:
         parts = full_name.split(" ")
         if len(parts) < 2:
             raise SheetError(f"Rad {number}: skriv både fornavn og etternavn.")
-        bar = bars.get(slugify(get(values, "bar") or DEFAULT_BAR))
+        verv = None
+        if get(values, "verv"):
+            verv = board_verv.get(slugify(get(values, "verv")))
+            if verv is None:
+                raise SheetError(
+                    f"Rad {number}: ukjent verv. Bruk et av: {', '.join(BOARD_VERV)}."
+                )
+        verv_bar = BOARD_VERV[verv] if verv is not None else None
+        if verv_bar == SKJENKE:
+            verv_bar = None
+        bar = bars.get(slugify(get(values, "bar") or verv_bar or DEFAULT_BAR))
         if bar is None:
-            raise SheetError(f"Rad {number}: ukjent bar. Bruk {', '.join(MEMBER_VERV)}.")
-        role = ROLES.get(get(values, "rolle").lower() or "skjenker")
+            raise SheetError(
+                f"Rad {number}: ukjent bar. Bruk {', '.join(MEMBER_VERV)}."
+            )
+        if verv_bar is not None and bar != verv_bar:
+            raise SheetError(
+                f"Rad {number}: {verv} hører til {verv_bar}, så Bar må være {verv_bar}."
+            )
+        if verv is not None and BOARD_VERV[verv] is None and bar not in PERSONNEL_BARS:
+            raise SheetError(
+                f"Rad {number}: {verv} finnes bare i {' og '.join(PERSONNEL_BARS)}."
+            )
+        default_role = "kokk" if bar == "Kjøkkenet" else "skjenker"
+        role = ROLES.get(get(values, "rolle").lower() or default_role)
         if role is None:
-            raise SheetError(f"Rad {number}: rolle må være skiftleder, skjenker eller kokk.")
+            raise SheetError(
+                f"Rad {number}: rolle må være skiftleder, skjenker eller kokk."
+            )
         if (role is PlaceKind.KOKK) != (bar == "Kjøkkenet"):
-            raise SheetError(f"Rad {number}: kokk hører til Kjøkkenet, og Kjøkkenet har bare kokker.")
+            raise SheetError(
+                f"Rad {number}: kokk hører til Kjøkkenet, og Kjøkkenet har bare kokker."
+            )
         leader = get(values, "leder").lower()
         if leader not in YES | NO:
             raise SheetError(f"Rad {number}: Leder må være ja eller nei.")
@@ -138,6 +233,7 @@ def read_testers(path: Path) -> list[TesterRow]:
                 bar=bar,
                 role=role,
                 leader=leader in YES,
+                verv=verv,
             )
         )
     return testers
@@ -152,10 +248,38 @@ def email_for(tester: TesterRow, taken: set[str]) -> str:
     return email
 
 
-async def add_testers(database_url: str, testers: list[TesterRow]) -> list[tuple[TesterRow, str, bool]]:
+async def _verv_id(session, group_id: int, name: str, now: datetime) -> int:
+    """The verv in the group, made if the demo does not have it yet."""
+    found = await session.scalar(
+        select(assignment_roles.c.id).where(
+            and_(
+                assignment_roles.c.group_id == group_id, assignment_roles.c.name == name
+            )
+        )
+    )
+    if found is not None:
+        return found
+    return await session.scalar(
+        insert(assignment_roles)
+        .values(
+            group_id=group_id,
+            name=name,
+            # As the proposal says: the extra verv for the board counts for nothing on its own.
+            penguin_points=0 if name == BOARD_MEMBER_VERV else 2,
+            created_at=now,
+        )
+        .returning(assignment_roles.c.id)
+    )
+
+
+async def add_testers(
+    database_url: str, testers: list[TesterRow]
+) -> list[tuple[TesterRow, str, bool]]:
     """Adds the testers not already there. Returns (tester, email, added) per row."""
     check_database_target(database_url, os.environ.get(CONFIRM_ENV))
-    runtime = build_database_runtime(Settings(database_url=database_url, app_env="development"))
+    runtime = build_database_runtime(
+        Settings(database_url=database_url, app_env="development")
+    )
     admin_email = os.environ.get("DEV_ADMIN_EMAIL", "dev@kvarteret.dev")
     actor = Actor(auth_user_id=dev_auth_user_id(admin_email), is_admin=True)
     today = datetime.now(UTC).date()
@@ -178,11 +302,15 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> list[tuple
                 ).all()
             )
             if skjenke_id is None or set(bar_ids) != set(MEMBER_VERV):
-                raise SeedRefused("The demo has no Skiftlista bars yet: run scripts/dev/bootstrap.py first.")
+                raise SeedRefused(
+                    "The demo has no Skiftlista bars yet: run scripts/dev/bootstrap.py first."
+                )
             course_ids = list(
                 (
                     await session.scalars(
-                        select(courses.c.id).where(courses.c.name.in_(["Brannvernkurs", "Skjenkekurs"]))
+                        select(courses.c.id).where(
+                            courses.c.name.in_(["Brannvernkurs", "Skjenkekurs"])
+                        )
                     )
                 ).all()
             )
@@ -210,8 +338,11 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> list[tuple
                 (
                     email
                     for email, (_, first, last) in existing.items()
-                    if first == tester.first_name and last == tester.last_name
-                    and email.startswith(f"{slugify(tester.first_name)}.{slugify(tester.last_name)}")
+                    if first == tester.first_name
+                    and last == tester.last_name
+                    and email.startswith(
+                        f"{slugify(tester.first_name)}.{slugify(tester.last_name)}"
+                    )
                 ),
                 None,
             )
@@ -235,23 +366,22 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> list[tuple
                     .returning(volunteer_records.c.id)
                 )
                 group_id = bar_ids[tester.bar]
-                verv_name = "Skiftleder" if tester.role is PlaceKind.SKIFTLEDER else MEMBER_VERV[tester.bar]
-                verv_id = await session.scalar(
-                    select(assignment_roles.c.id).where(
-                        and_(assignment_roles.c.group_id == group_id, assignment_roles.c.name == verv_name)
+                group_ids = {**bar_ids, SKJENKE: skjenke_id}
+                for group_name, verv_name in tester.verv_list():
+                    verv_id = await _verv_id(
+                        session, group_ids[group_name], verv_name, now
                     )
-                )
-                for semester in semesters:
-                    await session.execute(
-                        insert(role_assignments).values(
-                            volunteer_id=volunteer_id,
-                            group_id=group_id,
-                            role_id=verv_id,
-                            semester=semester,
-                            contract_signed=True,
-                            created_at=now,
+                    for semester in semesters:
+                        await session.execute(
+                            insert(role_assignments).values(
+                                volunteer_id=volunteer_id,
+                                group_id=group_ids[group_name],
+                                role_id=verv_id,
+                                semester=semester,
+                                contract_signed=True,
+                                created_at=now,
+                            )
                         )
-                    )
                 for course_id in course_ids:
                     await session.execute(
                         insert(course_completions).values(
@@ -266,7 +396,11 @@ async def add_testers(database_url: str, testers: list[TesterRow]) -> list[tuple
                     [(PlaceKind.KOKK, group_id)]
                     if tester.role is PlaceKind.KOKK
                     else [(PlaceKind.SKJENKER, skjenke_id)]
-                    + ([(PlaceKind.SKIFTLEDER, group_id)] if tester.role is PlaceKind.SKIFTLEDER else [])
+                    + (
+                        [(PlaceKind.SKIFTLEDER, group_id)]
+                        if tester.role is PlaceKind.SKIFTLEDER
+                        else []
+                    )
                 )
                 for kind, qualified_in in kinds:
                     await service.set_qualification(
@@ -299,10 +433,19 @@ def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Pat
     book = Workbook()
     page = book.active
     page.title = "Innlogging"
-    page.append(["Navn", "E-post", "Bar", "Rolle", "Leder"])
+    page.append(["Navn", "E-post", "Verv", "Bar", "Rolle", "Leder"])
     for tester, email, _ in results:
-        page.append([tester.name, email, tester.bar, tester.role.value, "ja" if tester.leader else "nei"])
-    for column, width in zip("ABCDE", (28, 38, 16, 12, 8), strict=True):
+        page.append(
+            [
+                tester.name,
+                email,
+                tester.verv or "",
+                tester.bar,
+                tester.role.value,
+                "ja" if tester.leader else "nei",
+            ]
+        )
+    for column, width in zip("ABCDEF", (28, 38, 24, 16, 12, 8), strict=True):
         page.column_dimensions[column].width = width
     book.save(out)
     return out
@@ -319,7 +462,9 @@ def main() -> None:
     if not testers:
         raise SystemExit("Fant ingen navn i arket.")
     try:
-        results = asyncio.run(add_testers(os.environ.get("DEV_DATABASE_URL", DEFAULT_URL), testers))
+        results = asyncio.run(
+            add_testers(os.environ.get("DEV_DATABASE_URL", DEFAULT_URL), testers)
+        )
     except SeedRefused as refusal:
         raise SystemExit(f"Refused: {refusal}") from None
     added = [r for r in results if r[2]]

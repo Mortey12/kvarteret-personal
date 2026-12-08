@@ -50,7 +50,10 @@ def test_reads_names_bars_roles_and_leaders(tmp_path: Path) -> None:
         (["Kari Nordmann", "Ukjent", None, None], "Rad 2: ukjent bar"),
         (["Kari Nordmann", None, "sjef", None], "Rad 2: rolle må være"),
         (["Kari Nordmann", None, "kokk", None], "Rad 2: kokk hører til Kjøkkenet"),
-        (["Kari Nordmann", None, None, "kanskje"], "Rad 2: Leder må være ja eller nei."),
+        (
+            ["Kari Nordmann", None, None, "kanskje"],
+            "Rad 2: Leder må være ja eller nei.",
+        ),
     ],
 )
 def test_a_bad_row_names_the_row_not_the_person(tmp_path: Path, row, message) -> None:
@@ -66,8 +69,80 @@ def test_a_sheet_without_a_name_column_is_refused(tmp_path: Path) -> None:
 
 
 def test_emails_are_made_from_the_name_and_never_clash() -> None:
-    tester = TesterRow(row=2, first_name="Åse Marie", last_name="Ødegård", bar="Stjernesalen",
-                    role=PlaceKind.SKJENKER, leader=False)
+    tester = TesterRow(
+        row=2,
+        first_name="Åse Marie",
+        last_name="Ødegård",
+        bar="Stjernesalen",
+        role=PlaceKind.SKJENKER,
+        leader=False,
+    )
     taken = {"ase-marie.odegard@example.dev"}
     assert email_for(tester, set()) == "ase-marie.odegard@example.dev"
     assert email_for(tester, taken) == "ase-marie.odegard2@example.dev"
+
+
+def test_board_verv_sit_where_the_groups_proposal_puts_them(tmp_path: Path) -> None:
+    path = _sheet(
+        tmp_path,
+        [
+            ["Navn", "Verv", "Bar", "Rolle"],
+            ["Kari Nordmann", "økonomiansvarlig", "Grøndahls", "skiftleder"],
+            ["Ola Hansen", "Leder av Halvtimen", None, None],
+            ["Per Kokk", "Kokkeleder", None, None],
+            ["Siri Dahl", "Personalansvarlig", "Grøndahls", None],
+            ["Jon Lie", None, None, None],
+        ],
+    )
+    held = {t.name: (t.bar, t.role, t.verv_list()) for t in read_testers(path)}
+    # On Skjenkegruppen's board, working shifts as a skiftleder in Grøndahls.
+    assert held["Kari Nordmann"] == (
+        "Grøndahls",
+        PlaceKind.SKIFTLEDER,
+        [("Grøndahls", "Skiftleder"), ("Skjenkegruppen", "Økonomiansvarlig")],
+    )
+    # A bar's own board verv makes the bar theirs, and puts them on Skjenke's board.
+    assert held["Ola Hansen"] == (
+        "Halvtimen",
+        PlaceKind.SKJENKER,
+        [
+            ("Halvtimen", "Leder av Halvtimen"),
+            ("Skjenkegruppen", "Styremedlem Skjenke"),
+        ],
+    )
+    assert held["Per Kokk"] == (
+        "Kjøkkenet",
+        PlaceKind.KOKK,
+        [("Kjøkkenet", "Kokkeleder"), ("Skjenkegruppen", "Styremedlem Skjenke")],
+    )
+    assert held["Siri Dahl"][2] == [
+        ("Grøndahls", "Personalansvarlig"),
+        ("Skjenkegruppen", "Styremedlem Skjenke"),
+    ]
+    assert held["Jon Lie"] == (
+        "Stjernesalen",
+        PlaceKind.SKJENKER,
+        [("Stjernesalen", "Barista")],
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        (["Kari Nordmann", "Sjef", None], "Rad 2: ukjent verv"),
+        (
+            ["Kari Nordmann", "Leder av Stjernesalen", "Grøndahls"],
+            "Rad 2: Leder av Stjernesalen hører til",
+        ),
+        (
+            ["Kari Nordmann", "Personalansvarlig", "Halvtimen"],
+            "Rad 2: Personalansvarlig finnes bare i",
+        ),
+    ],
+)
+def test_a_verv_that_does_not_fit_the_bar_names_the_row(
+    tmp_path: Path, row, message
+) -> None:
+    with pytest.raises(SheetError, match=message) as error:
+        read_testers(_sheet(tmp_path, [["Navn", "Verv", "Bar"], row]))
+    assert "Nordmann" not in str(error.value)
