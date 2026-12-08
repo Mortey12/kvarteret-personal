@@ -134,6 +134,65 @@ async def test_nobody_asks_for_another_bar_in_a_draft_week() -> None:
         await service.set_wishes(OLA, [(places["shift"], WishAnswer.WANT)], _volunteer(OLA))
 
 
+async def _board_member(volunteer_id: int) -> None:
+    """Moves the volunteer's verv to Skjenkegruppen itself: on the board, with no bar of their own."""
+    db = current_session()
+    assert db is not None
+    await db.execute(text("""
+        INSERT INTO public.assignment_roles (id, name, group_id, penguin_points)
+        VALUES (3, 'Nestleder', 1, 2)
+    """))
+    await db.execute(
+        text("UPDATE public.role_assignments SET group_id = 1, role_id = 3 WHERE volunteer_id = :v"),
+        {"v": volunteer_id},
+    )
+
+
+async def test_a_board_member_answers_wishes_in_every_bar_of_the_pool() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+    await _board_member(OLA)
+
+    # A verv in Skjenkegruppen itself, the bar's pool group: Ola answers the draft week like
+    # Stjernesalen's own members, and the leader sees it.
+    assert places["shift"] in {w.shift_id for w in await service.list_wishes(OLA, WEEK, _volunteer(OLA))}
+    await service.set_wishes(OLA, [(places["shift"], WishAnswer.CAN)], _volunteer(OLA))
+    pool = {m.volunteer_id: m for m in await service.get_pool(STJERNESALEN, WEEK, ADMIN)}
+    assert pool[OLA].wishes[places["shift"]] is WishAnswer.CAN
+
+    # The app lists the bar for him, so Skiftlista is not empty.
+    assert [g.group_id for g in await service.get_volunteer_access(OLA, _volunteer(OLA))] == [
+        STJERNESALEN
+    ]
+
+    # Once published, he takes a free place there as the bar's own members do.
+    await service.publish_week(STJERNESALEN, WEEK, ADMIN)
+    free = await service.list_free_places(OLA, WEEK, FRIDAY, _volunteer(OLA))
+    assert free
+    assert "take" in {p.action for p in free}
+    place = next(p for p in free if p.action == "take")
+    await service.place_volunteer(place.place_id, OLA, _volunteer(OLA))
+    week = await service.get_week(STJERNESALEN, WEEK, ADMIN)
+    assert OLA in {
+        p.volunteer_id for s in week.shifts for pl in s.places for p in pl.placements
+    }
+
+
+async def test_a_board_member_gets_no_wishes_where_they_are_not_qualified() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+    await _board_member(OLA)
+    db = current_session()
+    assert db is not None
+    await db.execute(text("DELETE FROM public.volunteer_qualifications WHERE volunteer_id = 11"))
+
+    assert await service.list_wishes(OLA, WEEK, _volunteer(OLA)) == []
+    with pytest.raises(NotPermittedError):
+        await service.set_wishes(OLA, [(places["shift"], WishAnswer.WANT)], _volunteer(OLA))
+
+
 async def test_the_kitchen_is_only_for_kokker() -> None:
     service = _service()
     await _setup_stjernesalen(service)
