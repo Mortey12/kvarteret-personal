@@ -573,6 +573,11 @@ async def test_group_detail_recent_members_are_scoped_to_current_semester(
     monkeypatch.setattr(service, "_get_group_delete_blockers", fake_get_group_delete_blockers)
     monkeypatch.setattr("app.domain.groups.service.get_current_semester_code", lambda: 20262)
 
+    async def no_subgroups(group_id: int, semester: int) -> list:
+        return []
+
+    monkeypatch.setattr(service, "_get_subgroup_members", no_subgroups)
+
     detail = await service.get_group_detail(7)
 
     assert detail is not None
@@ -2294,3 +2299,52 @@ async def test_refresh_token_renews_session_even_after_secret_rotation() -> None
 
     with pytest.raises(MobileCardInvalidAccessCodeError):
         await make("rotated-secret").refresh_session("not-a-real-token")
+
+
+@pytest.mark.asyncio
+async def test_group_detail_lists_subgroups_with_this_semesters_members(monkeypatch) -> None:
+    service = GroupsService()
+    statements: list[str] = []
+    answers = [
+        [{"id": 8, "name": "Grøndahls"}, {"id": 9, "name": "Stjernesalen"}],
+        [
+            {
+                "id": 31, "group_id": 9, "volunteer_id": 12, "semester": 20262,
+                "contract_signed": True, "first_name": "Ada", "last_name": "Lovelace",
+                "sha1": None, "filetype": None, "role_name": "Barista",
+            }
+        ],
+    ]
+
+    async def fake_fetch_all_mappings(stmt):
+        statements.append(
+            str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+        )
+        return answers.pop(0)
+
+    monkeypatch.setattr(service, "fetch_all_mappings", fake_fetch_all_mappings)
+
+    subgroups = await service._get_subgroup_members(7, 20262)
+
+    assert [s.name for s in subgroups] == ["Grøndahls", "Stjernesalen"]
+    assert subgroups[0].members == []
+    assert [m.volunteer_name for m in subgroups[1].members] == ["Ada Lovelace"]
+    assert subgroups[1].members[0].role_name == "Barista"
+    assert "WITH RECURSIVE subgroups" in statements[0]
+    assert "role_assignments.semester = 20262" in statements[1]
+
+
+@pytest.mark.asyncio
+async def test_group_detail_without_subgroups_asks_for_no_members(monkeypatch) -> None:
+    service = GroupsService()
+    calls = 0
+
+    async def fake_fetch_all_mappings(stmt):
+        nonlocal calls
+        calls += 1
+        return []
+
+    monkeypatch.setattr(service, "fetch_all_mappings", fake_fetch_all_mappings)
+
+    assert await service._get_subgroup_members(7, 20262) == []
+    assert calls == 1

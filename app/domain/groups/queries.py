@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import logging
 from time import perf_counter
@@ -120,6 +120,13 @@ class SemesterRetentionStats:
 
 
 @dataclass(slots=True)
+class SubgroupMembers:
+    group_id: int
+    name: str
+    members: list[GroupMemberItem]
+
+
+@dataclass(slots=True)
 class GroupDetail:
     group_id: int
     name: str
@@ -136,6 +143,8 @@ class GroupDetail:
     delete_blockers: list[str]
     recruitment_contact_volunteer_id: int | None = None
     recruitment_contact_volunteer_name: str | None = None
+    # The groups under this one, each with this semester's members.
+    subgroups: list[SubgroupMembers] = field(default_factory=list)
 
 
 
@@ -358,7 +367,78 @@ class GroupsQueries(SqlAlchemyRepository):
                 ),
             ),
             delete_blockers=delete_blockers,
+            subgroups=await self._get_subgroup_members(group_id, current_semester),
         )
+
+    async def _get_subgroup_members(
+        self, group_id: int, semester: int
+    ) -> list[SubgroupMembers]:
+        """The active groups under this one, at every level, each with the semester's members: a
+        verv in a subgroup also makes one a member of the group above."""
+        tree = (
+            select(groups.c.id, groups.c.name)
+            .where(groups.c.parent_group_id == group_id, groups.c.is_active.is_(True))
+            .cte("subgroups", recursive=True)
+        )
+        # UNION, not UNION ALL: a loop in the parents ends instead of running forever.
+        tree = tree.union(
+            select(groups.c.id, groups.c.name).where(
+                groups.c.parent_group_id == tree.c.id, groups.c.is_active.is_(True)
+            )
+        )
+        subgroup_rows = await self.fetch_all_mappings(
+            select(tree.c.id, tree.c.name).order_by(tree.c.name.asc())
+        )
+        if not subgroup_rows:
+            return []
+        rows = await self.fetch_all_mappings(
+            select(
+                role_assignments.c.id,
+                role_assignments.c.group_id,
+                role_assignments.c.volunteer_id,
+                role_assignments.c.semester,
+                role_assignments.c.contract_signed,
+                volunteer_records.c.first_name,
+                volunteer_records.c.last_name,
+                volunteer_photos.c.sha1,
+                volunteer_photos.c.filetype,
+                assignment_roles.c.name.label("role_name"),
+            )
+            .select_from(
+                role_assignments.join(
+                    volunteer_records, volunteer_records.c.id == role_assignments.c.volunteer_id
+                )
+                .outerjoin(volunteer_photos, volunteer_photos.c.volunteer_id == volunteer_records.c.id)
+                .outerjoin(assignment_roles, assignment_roles.c.id == role_assignments.c.role_id)
+            )
+            .where(
+                role_assignments.c.group_id.in_([row["id"] for row in subgroup_rows]),
+                role_assignments.c.semester == semester,
+            )
+            .order_by(
+                volunteer_records.c.last_name.asc(),
+                volunteer_records.c.first_name.asc(),
+                role_assignments.c.id.asc(),
+            )
+        )
+        members: dict[int, list[GroupMemberItem]] = defaultdict(list)
+        for row in rows:
+            members[row["group_id"]].append(
+                GroupMemberItem(
+                    history_id=row["id"],
+                    volunteer_id=row["volunteer_id"],
+                    volunteer_name=build_full_name(row.get("first_name"), row.get("last_name")),
+                    photo_url=_build_group_member_photo_url(row.get("sha1"), row.get("filetype")),
+                    role_name=row.get("role_name"),
+                    semester_code=row["semester"],
+                    semester_label=format_semester_code(row["semester"]) or str(row["semester"]),
+                    contract_signed=row["contract_signed"],
+                )
+            )
+        return [
+            SubgroupMembers(group_id=row["id"], name=row["name"], members=members[row["id"]])
+            for row in subgroup_rows
+        ]
 
     async def get_group_history_by_semester(
         self, group_id: int, *, expanded_semesters: int | None = None
