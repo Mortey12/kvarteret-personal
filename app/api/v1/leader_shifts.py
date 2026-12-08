@@ -42,7 +42,20 @@ from app.api.v1.shifts_responses import (
 )
 from app.auth.models import AuthenticatedUser
 from app.auth.roles import UserRole
-from app.dependencies import get_current_user, get_qualifications_service, get_shifts_service
+from app.auth.cookies import SessionCookieSigner
+from app.auth.logout import end_session
+from app.config import Settings
+from app.dependencies import (
+    get_current_user,
+    get_qualifications_service,
+    get_session_cookie_signer,
+    get_session_store,
+    get_settings as get_app_settings,
+    get_shifts_service,
+    get_volunteer_applications_service,
+)
+from app.domain.volunteer_applications.service import VolunteerApplicationsService
+from app.web.cookies import resolve_cookie_domain
 from app.domain.qualifications import errors as qualification_errors
 from app.domain.qualifications.models import Actor as QualificationActor
 from app.domain.qualifications.service import QualificationsService
@@ -300,6 +313,63 @@ class SuggestionOut(_Out):
     shifts_so_far: int
     # "trainee" or "trainer" on a training shift.
     role: str | None = None
+
+
+class MeOut(_Out):
+    """Who is logged in, for the leader page's top bar: the same links as Personal's own."""
+
+    name: str
+    # Admin: Admin-kontoer and E-post. Admin or Gruppeadmin: Søknader.
+    admin: bool
+    manages: bool
+    pending_applications: int
+
+
+@router.get("/me", response_model=MeOut, operation_id="getLeaderMe", responses=_ERRORS)
+async def me(
+    actor: Leader,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    applications: Annotated[VolunteerApplicationsService, Depends(get_volunteer_applications_service)],
+) -> MeOut:
+    """The logged-in leader's name and which of Personal's links they get."""
+    manages = user.role in {UserRole.ADMIN, UserRole.GROUP_ADMIN}
+    pending = 0
+    if manages:
+        try:
+            pending = await applications.count_pending_volunteer_applications()
+        except Exception:
+            # The count is a badge; the bar works without it, as in Personal.
+            pending = 0
+    return MeOut(
+        name=user.display_name or user.username,
+        admin=user.role == UserRole.ADMIN,
+        manages=manages,
+        pending_applications=pending,
+    )
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    operation_id="logOutLeader",
+    responses=_ERRORS,
+)
+async def log_out(
+    request: Request,
+    user: Annotated[AuthenticatedUser | None, Depends(get_current_user)],
+    signer: Annotated[SessionCookieSigner, Depends(get_session_cookie_signer)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    session_store: Annotated[object, Depends(get_session_store)],
+) -> Response:
+    """Logg ut from the leader page: the same as Personal's /logout. Personal's form needs a CSRF
+    token only its own pages have; this one is protected by the client header instead."""
+    await end_session(request, user, signer, settings.session_cookie_name, session_store)
+    response = _no_content()
+    cookie_domain = resolve_cookie_domain(request, settings.session_cookie_domain)
+    response.delete_cookie(
+        settings.session_cookie_name, **({"domain": cookie_domain} if cookie_domain else {})
+    )
+    return response
 
 
 @router.get("/groups", response_model=list[GroupOut], operation_id="listLeaderShiftGroups", responses=_ERRORS)

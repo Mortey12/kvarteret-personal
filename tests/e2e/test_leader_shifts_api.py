@@ -109,3 +109,19 @@ async def test_a_leader_reads_the_board_and_places_with_the_week_version(places,
 
     pool = (await client.get(f"{week_url}/pool")).json()
     assert {m["volunteer_id"] for m in pool} >= {KARI, 12}
+
+
+async def test_me_gives_the_name_and_the_links_of_personals_top_bar(client) -> None:
+    answer = await client.get(f"{BASE}/me")
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["name"] == "Admin"
+    assert body["admin"] is True
+    assert body["manages"] is True
+    assert isinstance(body["pending_applications"], int)
+
+
+async def test_logout_needs_the_client_header_and_ends_the_session(client) -> None:
+    assert (await client.post(f"{BASE}/logout")).status_code == 403
+    done = await client.post(f"{BASE}/logout", headers=WRITE)
+    assert done.status_code == 204

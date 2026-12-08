@@ -316,6 +316,11 @@
             "title": "Access Code",
             "type": "string"
           },
+          "email": {
+            "default": "",
+            "title": "Email",
+            "type": "string"
+          },
           "next": {
             "default": "/shifts",
             "title": "Next",
@@ -1871,6 +1876,36 @@
           "batch_id"
         ],
         "title": "InterestWrite",
+        "type": "object"
+      },
+      "MeOut": {
+        "additionalProperties": false,
+        "description": "Who is logged in, for the leader page's top bar: the same links as Personal's own.",
+        "properties": {
+          "admin": {
+            "title": "Admin",
+            "type": "boolean"
+          },
+          "manages": {
+            "title": "Manages",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pending_applications": {
+            "title": "Pending Applications",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "admin",
+          "manages",
+          "pending_applications"
+        ],
+        "title": "MeOut",
         "type": "object"
       },
       "MissingCourseOut": {
@@ -8167,6 +8202,129 @@
         ]
       }
     },
+    "/api/v1/shifts/logout": {
+      "post": {
+        "description": "Logg ut from the leader page: the same as Personal's /logout. Personal's form needs a CSRF\ntoken only its own pages have; this one is protected by the client header instead.",
+        "operationId": "logOutLeader",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No Personal session."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not permitted, or the group is not enabled."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not found, or not visible to the caller."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A rule refuses this; the code says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A value is wrong; data.field says which."
+          }
+        },
+        "summary": "Log Out",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/v1/shifts/me": {
+      "get": {
+        "description": "The logged-in leader's name and which of Personal's links they get.",
+        "operationId": "getLeaderMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No Personal session."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not permitted, or the group is not enabled."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "Not found, or not visible to the caller."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A rule refuses this; the code says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftsErrorBody"
+                }
+              }
+            },
+            "description": "A value is wrong; data.field says which."
+          }
+        },
+        "summary": "Me",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
     "/api/v1/shifts/placements/{placement_id}": {
       "delete": {
         "operationId": "removeShiftPlacement",
@@ -11006,7 +11164,7 @@
     },
     "/login/demo": {
       "post": {
-        "description": "Hosted demo only (app/auth/demo_login.py): the demo leader, as Admin, with the demo code.",
+        "description": "Hosted demo only (app/auth/demo_login.py): a demo leader, with the demo code.\n\nWithout an email it is the demo leader. With one, it is that leader's own account: an\n@example.dev account with the Admin or Gruppeadmin role, made by scripts/dev/demo_testers.py.",
         "operationId": "demo_leader_login_login_demo_post",
         "requestBody": {
           "content": {

@@ -6,7 +6,6 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
-from itsdangerous import BadSignature
 from pydantic import ValidationError
 
 from app.auth.roles import UserRole
@@ -20,6 +19,7 @@ from app.auth.demo_login import (
     is_demo_email,
     log_demo_login,
 )
+from app.auth.logout import end_session
 from app.auth.login_service import LoginError, LoginService
 from app.auth.supabase_auth import RecoveryTokenError
 from app.auth.password_reset_service import (
@@ -496,25 +496,9 @@ async def logout(
     settings=Depends(get_settings),
     session_store=Depends(get_session_store),
 ):
-    signed_cookie = request.cookies.get(settings.session_cookie_name)
-    if signed_cookie:
-        try:
-            session_id = session_cookie_signer.unsign_session_id(signed_cookie)
-            await session_store.delete_session(session_id)
-        except BadSignature:
-            logger.warning("auth.logout.invalid_cookie_discarded", extra={"event": "auth.logout.invalid_cookie_discarded"})
-        except Exception:
-            logger.exception("auth.logout.revocation_failed", extra={"event": "auth.logout.revocation_failed"})
-    if current_user is not None and current_user.role == UserRole.ADMIN:
-        log_admin_activity(
-            request=request,
-            user=current_user,
-            action="logout",
-            subject_type="session",
-            subject_id=getattr(
-                getattr(request.state, "session", None), "session_id", None
-            ),
-        )
+    await end_session(
+        request, current_user, session_cookie_signer, settings.session_cookie_name, session_store
+    )
     response = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
     cookie_domain = resolve_cookie_domain(request, settings.session_cookie_domain)
     response.delete_cookie(
