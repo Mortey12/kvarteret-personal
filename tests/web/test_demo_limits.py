@@ -7,7 +7,12 @@ from app.config import Settings
 from app.dependencies import get_current_user
 from app.main import create_app
 from app.runtime import build_application_container
-from app.web.demo_limits import DELETE_MESSAGE, EMAIL_MESSAGE, refusal
+from app.web.demo_limits import (
+    ACCESS_MESSAGE,
+    DELETE_MESSAGE,
+    EMAIL_MESSAGE,
+    refusal,
+)
 from tests.support.helpers import csrf_headers, prime_csrf
 
 
@@ -16,14 +21,20 @@ from tests.support.helpers import csrf_headers, prime_csrf
     [
         ("DELETE", "/groups/3", [], DELETE_MESSAGE),
         ("POST", "/groups/3/archive", [], DELETE_MESSAGE),
-        ("POST", "/admin-accounts", ["kari@gmail.com"], EMAIL_MESSAGE),
         ("PATCH", "/volunteers/4", ["Kari", "kari.nordmann@uib.no"], EMAIL_MESSAGE),
-        ("POST", "/admin-accounts", ["kari.nordmann@example.dev"], None),
+        ("POST", "/admin-accounts", ["kari.nordmann@example.dev"], ACCESS_MESSAGE),
+        ("POST", "/admin-accounts/from-volunteer", ["4", "Viewer"], ACCESS_MESSAGE),
+        ("PATCH", "/admin-accounts/5", ["Viewer"], ACCESS_MESSAGE),
+        ("POST", "/admin-accounts/5/onboarding", [], ACCESS_MESSAGE),
+        ("POST", "/admin-accounts/5/impersonate", [], None),
+        ("GET", "/admin-accounts", [], None),
         ("POST", "/groups/3/roles", ["Barista"], None),
         ("GET", "/groups/3", [], None),
     ],
 )
-def test_deletes_and_real_emails_are_refused(method, path, values, expected):
+def test_deletes_access_changes_and_real_emails_are_refused(
+    method, path, values, expected
+):
     assert refusal(method, path, values) == expected
 
 

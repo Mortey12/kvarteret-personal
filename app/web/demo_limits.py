@@ -1,7 +1,8 @@
 """Hosted demo only: what testers may not change in the admin pages.
 
 On with demo login (app/auth/demo_login.py), so never on Kvarteret's real deployment. Testers
-share one demo, so nothing is deleted or archived. An email outside @example.dev is refused too:
+share one demo, so nothing is deleted or archived, and access in Admin-kontoer cannot be
+changed (a tester could lock another out). An email outside @example.dev is refused too:
 one real email in the database would make demo_guard.py shut every demo login. The tester gets a
 short message, as a toast for HTMX requests and as a page otherwise.
 """
@@ -17,6 +18,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from app.auth.demo_login import DEMO_EMAIL_DOMAIN, is_demo_email
 
 DELETE_MESSAGE = "I demoen kan ingenting slettes eller arkiveres, så alle testerne ser de samme dataene."
+ACCESS_MESSAGE = (
+    "I demoen kan ingen endre tilganger i Admin-kontoer, så ingen testere blir stengt ute. "
+    "Du kan fortsatt se kontoene og logge inn som en annen."
+)
 EMAIL_MESSAGE = (
     f"I demoen kan bare e-poster som slutter på {DEMO_EMAIL_DOMAIN} lagres, "
     f"for eksempel fornavn.etternavn{DEMO_EMAIL_DOMAIN}. Ingen e-post sendes ut fra demoen."
@@ -31,6 +36,13 @@ def refusal(method: str, path: str, values: list[str]) -> str | None:
         method == "POST" and path.rstrip("/").endswith("/archive")
     ):
         return DELETE_MESSAGE
+    if (
+        method in {"POST", "PUT", "PATCH"}
+        and (path == "/admin-accounts" or path.startswith("/admin-accounts/"))
+        and not path.rstrip("/").endswith("/impersonate")
+    ):
+        # Taking a tester's leader role away would lock them out of the demo.
+        return ACCESS_MESSAGE
     if method in {"POST", "PUT", "PATCH"}:
         for value in values:
             if any(not is_demo_email(found) for found in _EMAIL.findall(value)):

@@ -10,6 +10,8 @@ of the sheet is one tester; the columns, in any order, with a header row:
            means the bar of a bar's own board verv, else Stjernesalen
     Rolle  skiftleder, skjenker or kokk (kokk only in Kjøkkenet); empty means kokk in Kjøkkenet,
            else skjenker
+    Kokk   ja / nei: also a kokk in Kjøkkenet, by qualification only (no verv there, so their
+           own group stays the bar; the kitchen leader places them, or they ask for a shift)
     Leder  ja / nei: a leader also logs in to the leader page (Admin in the demo)
 
 A tester becomes a volunteer with an @example.dev email made from the name, valid Brannvernkurs
@@ -129,6 +131,8 @@ class TesterRow:
     role: PlaceKind
     leader: bool
     verv: str | None = None
+    # Also a kokk in Kjøkkenet, by qualification only: no verv there, so their group stays the bar.
+    cook: bool = False
 
     @property
     def name(self) -> str:
@@ -171,7 +175,7 @@ def read_testers(path: Path) -> list[TesterRow]:
         raise SheetError("Fant ingen kolonne «Navn» i første rad.")
     column = {
         name: header.index(name)
-        for name in ("navn", "verv", "bar", "rolle", "leder")
+        for name in ("navn", "verv", "bar", "rolle", "kokk", "leder")
         if name in header
     }
     bars = {slugify(bar): bar for bar in MEMBER_VERV}
@@ -225,6 +229,9 @@ def read_testers(path: Path) -> list[TesterRow]:
         leader = get(values, "leder").lower()
         if leader not in YES | NO:
             raise SheetError(f"Rad {number}: Leder må være ja eller nei.")
+        cook = get(values, "kokk").lower()
+        if cook not in YES | NO:
+            raise SheetError(f"Rad {number}: Kokk må være ja eller nei.")
         testers.append(
             TesterRow(
                 row=number,
@@ -234,6 +241,8 @@ def read_testers(path: Path) -> list[TesterRow]:
                 role=role,
                 leader=leader in YES,
                 verv=verv,
+                # In Kjøkkenet they are a kokk already.
+                cook=cook in YES and bar != "Kjøkkenet",
             )
         )
     return testers
@@ -402,6 +411,8 @@ async def add_testers(
                         else []
                     )
                 )
+                if tester.cook:
+                    kinds.append((PlaceKind.KOKK, bar_ids["Kjøkkenet"]))
                 for kind, qualified_in in kinds:
                     await service.set_qualification(
                         volunteer_id=volunteer_id,
@@ -433,7 +444,7 @@ def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Pat
     book = Workbook()
     page = book.active
     page.title = "Innlogging"
-    page.append(["Navn", "E-post", "Verv", "Bar", "Rolle", "Leder"])
+    page.append(["Navn", "E-post", "Verv", "Bar", "Rolle", "Kokk", "Leder"])
     for tester, email, _ in results:
         page.append(
             [
@@ -442,10 +453,11 @@ def write_logins(sheet: Path, results: list[tuple[TesterRow, str, bool]]) -> Pat
                 tester.verv or "",
                 tester.bar,
                 tester.role.value,
+                "ja" if tester.cook else "nei",
                 "ja" if tester.leader else "nei",
             ]
         )
-    for column, width in zip("ABCDEF", (28, 38, 24, 16, 12, 8), strict=True):
+    for column, width in zip("ABCDEFG", (28, 38, 24, 16, 12, 8, 8), strict=True):
         page.column_dimensions[column].width = width
     book.save(out)
     return out

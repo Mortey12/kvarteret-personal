@@ -54,13 +54,33 @@ def test_reads_names_bars_roles_and_leaders(tmp_path: Path) -> None:
             ["Kari Nordmann", None, None, "kanskje"],
             "Rad 2: Leder må være ja eller nei.",
         ),
+        (
+            ["Kari Nordmann", None, None, None, "kanskje"],
+            "Rad 2: Kokk må være ja eller nei.",
+        ),
     ],
 )
 def test_a_bad_row_names_the_row_not_the_person(tmp_path: Path, row, message) -> None:
-    path = _sheet(tmp_path, [["Navn", "Bar", "Rolle", "Leder"], row])
+    path = _sheet(tmp_path, [["Navn", "Bar", "Rolle", "Leder", "Kokk"], row])
     with pytest.raises(SheetError, match=message) as error:
         read_testers(path)
     assert "Nordmann" not in str(error.value)
+
+
+def test_a_cook_keeps_the_bar_as_their_group(tmp_path: Path) -> None:
+    path = _sheet(
+        tmp_path,
+        [
+            ["Navn", "Bar", "Rolle", "Kokk"],
+            ["Kari Nordmann", "Grøndahls", "skiftleder", "ja"],
+            ["Ola Hansen", "Stjernesalen", None, None],
+            ["Per Kokk", "Kjøkkenet", None, "ja"],
+        ],
+    )
+    testers = read_testers(path)
+    assert [t.cook for t in testers] == [True, False, False]
+    # Kokk is a qualification only: no verv in Kjøkkenet.
+    assert testers[0].verv_list() == [("Grøndahls", "Skiftleder")]
 
 
 def test_a_sheet_without_a_name_column_is_refused(tmp_path: Path) -> None:
