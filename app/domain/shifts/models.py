@@ -228,6 +228,27 @@ class FreePlace:
     requested: bool = False
 
 
+class TrainingRole(StrEnum):
+    TRAINER = "trainer"
+    TRAINEE = "trainee"
+
+
+@dataclass(frozen=True, slots=True)
+class TrainingPartner:
+    name: str
+    place_kind: PlaceKind
+
+
+@dataclass(frozen=True, slots=True)
+class OwnTraining:
+    """A training shift as one volunteer sees it: whom they train, or who trains them. A trainee's
+    list is empty when nobody on the shift takes their kind of trainee; the leader sees a
+    warning about that."""
+
+    role: TrainingRole
+    people: tuple[TrainingPartner, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class OwnPlacement:
     placement_id: int
@@ -241,6 +262,7 @@ class OwnPlacement:
     arrives_at: datetime | None
     leaves_at: datetime | None
     absent: bool
+    training: OwnTraining | None = None
 
 
 @dataclass(frozen=True, slots=True)

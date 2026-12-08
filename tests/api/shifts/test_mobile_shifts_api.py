@@ -27,8 +27,11 @@ from app.domain.shifts.models import (
     FreePlace,
     GroupRef,
     OwnPlacement,
+    OwnTraining,
     Placement,
     PlacementResult,
+    TrainingPartner,
+    TrainingRole,
     WishItem,
 )
 from app.domain.shifts.tables import WishAnswer
@@ -173,6 +176,21 @@ def test_own_placements_show_partial_times_and_absence(api):
     body = api.client.get(f"{BASE}/placements").json()[0]
     assert body["leaves_at"].startswith("2027-01-15T20:00")
     assert body["absent"] is True
+    assert body["training"] is None
+
+
+def test_own_placements_say_whom_one_trains(api):
+    api.service.list_placements.return_value = [
+        OwnPlacement(41, PlaceKind.SKIFTLEDER, 21, 2, "Kveldsskift", "Stjernesalen",
+                     STARTS, ENDS, None, None, False,
+                     OwnTraining(TrainingRole.TRAINER,
+                                 (TrainingPartner("Sara H", PlaceKind.SKJENKER),)))
+    ]
+    body = api.client.get(f"{BASE}/placements").json()[0]
+    assert body["training"] == {
+        "role": "trainer",
+        "people": [{"name": "Sara H", "place_kind": "skjenker"}],
+    }
 
 
 def test_check_returns_refusals_and_warnings_as_codes(api):

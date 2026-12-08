@@ -20,7 +20,7 @@ from app.domain.shifts.errors import (
     PrerequisiteOverriddenWarning,
     WeekPublishedError,
 )
-from app.domain.shifts.models import Actor
+from app.domain.shifts.models import Actor, OwnTraining, TrainingPartner, TrainingRole
 from app.domain.shifts.tables import WishAnswer
 from tests.e2e.conftest import requires_e2e_database
 from tests.e2e.test_shifts_service import (
@@ -246,6 +246,40 @@ async def test_only_an_approved_skiftleder_trains_new_skjenkere() -> None:
     pool = {m.volunteer_id: m for m in await service.get_pool(STJERNESALEN, WEEK, ADMIN)}
     assert PlaceKind.SKJENKER not in pool[KARI].trains
     assert PlaceKind.SKJENKER in pool[EVEN].trains
+
+
+async def test_own_shifts_say_who_trains_whom() -> None:
+    service = _service()
+    await _setup_stjernesalen(service)
+    places = await _places(service)
+    # Even is an approved skiftleder and skjenker; Sara is a new skjenker; Kari an approved one.
+    await _qualify(
+        "INSERT INTO public.volunteer_qualifications (volunteer_id, group_id, place_kind, status)"
+        " VALUES (12, 1, 'skjenker', 'approved')"
+    )
+    await service.place_volunteer(places["skiftleder"], EVEN, ADMIN)
+    await service.place_volunteer(places["skjenker1"], SARA, ADMIN, override=True)
+    await service.place_volunteer(places["skjenker2"], KARI, ADMIN)
+    await service.publish_week(STJERNESALEN, WEEK, ADMIN)
+
+    async def training(volunteer: int) -> OwnTraining | None:
+        return (await service.list_placements(volunteer, _volunteer(volunteer)))[0].training
+
+    assert await training(EVEN) == OwnTraining(
+        TrainingRole.TRAINER, (TrainingPartner("Sara H", PlaceKind.SKJENKER),)
+    )
+    assert await training(SARA) == OwnTraining(
+        TrainingRole.TRAINEE, (TrainingPartner("Even M", PlaceKind.SKIFTLEDER),)
+    )
+    assert await training(KARI) is None
+
+    # Even stops taking new skjenkere: Sara is still on a training shift, with nobody named.
+    await _qualify(
+        "UPDATE public.volunteer_qualifications SET takes_trainees = false"
+        " WHERE volunteer_id = 12 AND place_kind = 'skjenker'"
+    )
+    assert await training(EVEN) is None
+    assert await training(SARA) == OwnTraining(TrainingRole.TRAINEE, ())
 
 
 async def test_suggestions_never_come_from_other_bars() -> None:

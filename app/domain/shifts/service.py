@@ -52,6 +52,9 @@ from app.domain.shifts.models import (
     GroupRef,
     GroupSettings,
     OwnPlacement,
+    OwnTraining,
+    TrainingPartner,
+    TrainingRole,
     Placement,
     PlacementResult,
     PlacementView,
@@ -647,6 +650,13 @@ class ShiftsService:
             return r["group_id"], week_start(oslo_day(r["starts_at"]))
 
         states = await self.repository.week_states({week_of(r) for r in rows})
+        visible = [
+            r
+            for r in rows
+            if (r["leaves_at"] or r["ends_at"]) > now
+            and states.get(week_of(r)) == WeekState.PUBLISHED
+        ]
+        training = await self._own_training(volunteer_id, visible)
         return [
             OwnPlacement(
                 placement_id=r["id"],
@@ -660,11 +670,61 @@ class ShiftsService:
                 arrives_at=r["arrives_at"],
                 leaves_at=r["leaves_at"],
                 absent=r["absent"],
+                training=training.get(r["id"]),
             )
-            for r in rows
-            if (r["leaves_at"] or r["ends_at"]) > now
-            and states.get(week_of(r)) == WeekState.PUBLISHED
+            for r in visible
         ]
+
+    async def _own_training(self, volunteer_id: int, rows: list[Row]) -> dict[int, OwnTraining]:
+        """Per placement: whom the volunteer trains on the shift, or who trains them, by the rule
+        of the board's warnings (shift_warnings). Absent people neither train nor are trained."""
+        present = [r for r in rows if not r["absent"]]
+        if not present:
+            return {}
+        shift_rows = []
+        for shift_id in sorted({r["shift_id"] for r in present}):
+            shift = await self.repository.shift(shift_id)
+            if shift is not None:
+                shift_rows.append(shift)
+        facts = await Facts.load(self.repository, shift_rows, {volunteer_id})
+
+        def name(vid: int) -> str:
+            return full_name(facts.volunteers.get(vid, {}))
+
+        result: dict[int, OwnTraining] = {}
+        for own in present:
+            shift = facts.shifts.get(own["shift_id"])
+            if shift is None:
+                continue
+            on_shift = []
+            for p in facts.placements:
+                place = facts.places.get(p["place_id"])
+                if p["absent"] or place is None or place["shift_id"] != shift["id"]:
+                    continue
+                kind = PlaceKind(place["place_kind"])
+                status = facts.qualification(p["volunteer_id"], shift, kind)
+                _, trains = facts.approved_and_trains(p["volunteer_id"], shift)
+                on_shift.append((p["volunteer_id"], kind, status, trains))
+            me = next((x for x in on_shift if x[0] == volunteer_id), None)
+            if me is None:
+                continue
+            others = [x for x in on_shift if x[0] != volunteer_id]
+            if me[2] is QualificationStatus.IN_TRAINING:
+                trainers = tuple(
+                    TrainingPartner(name(vid), kind)
+                    for vid, kind, _, trains in others
+                    if me[1] in trains
+                )
+                result[own["id"]] = OwnTraining(TrainingRole.TRAINEE, trainers)
+                continue
+            trainees = tuple(
+                TrainingPartner(name(vid), kind)
+                for vid, kind, status, _ in others
+                if status is QualificationStatus.IN_TRAINING and kind in me[3]
+            )
+            if trainees:
+                result[own["id"]] = OwnTraining(TrainingRole.TRAINER, trainees)
+        return result
 
     async def list_wishes(self, volunteer_id: int, month: date, actor: Actor) -> list[WishItem]:
         self._require_self(actor, volunteer_id)

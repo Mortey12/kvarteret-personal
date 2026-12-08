@@ -2655,6 +2655,16 @@
             "title": "Title",
             "type": "string"
           },
+          "training": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnTrainingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "venue": {
             "title": "Venue",
             "type": "string"
@@ -2701,6 +2711,32 @@
           "takes_trainees"
         ],
         "title": "OwnQualificationOut",
+        "type": "object"
+      },
+      "OwnTrainingOut": {
+        "additionalProperties": false,
+        "properties": {
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/TrainingPartnerOut"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "role": {
+            "enum": [
+              "trainer",
+              "trainee"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "people"
+        ],
+        "title": "OwnTrainingOut",
         "type": "object"
       },
       "PlaceIn": {
@@ -3457,6 +3493,24 @@
           "ready"
         ],
         "title": "TrainingOut",
+        "type": "object"
+      },
+      "TrainingPartnerOut": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "place_kind": {
+            "$ref": "#/components/schemas/PlaceKind"
+          }
+        },
+        "required": [
+          "name",
+          "place_kind"
+        ],
+        "title": "TrainingPartnerOut",
         "type": "object"
       },
       "TrialOut": {

@@ -158,6 +158,17 @@ class FreePlaceOut(_Out):
         )
 
 
+class TrainingPartnerOut(_Out):
+    name: str
+    place_kind: PlaceKind
+
+
+class OwnTrainingOut(_Out):
+    # "trainer": the people they train; "trainee": who trains them (may be empty).
+    role: Literal["trainer", "trainee"]
+    people: list[TrainingPartnerOut]
+
+
 class OwnPlacementOut(_Out):
     placement_id: int
     place_kind: PlaceKind
@@ -171,6 +182,8 @@ class OwnPlacementOut(_Out):
     arrives_at: datetime | None
     leaves_at: datetime | None
     absent: bool
+    # Set on a training shift.
+    training: OwnTrainingOut | None = None
 
 
 class PlacementOut(_Out):
