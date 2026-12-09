@@ -35,7 +35,7 @@ from sqlalchemy import delete, func, insert, select, update
 from app.config import Settings
 from app.db.session import build_database_runtime, session_scope
 from app.db.tables import assignment_roles, groups, role_assignments
-from app.domain.courses.tables import course_completions, courses
+from app.domain.courses.tables import course_completions, courses, group_course_requirements
 from app.domain.shifts.tables import shift_templates, shifts
 from seed_target import CONFIRM_ENV, SeedRefused, check_database_target, ensure_only_fake_people
 
@@ -82,10 +82,17 @@ async def _skjenke_tree(session, skjenke_id: int) -> set[int]:
 
 
 async def _drop_skjenkekurs(session, tree: set[int]) -> int:
-    """Skjenkekurs off everyone with a verv in Skjenkegruppen or a group under it."""
+    """Skjenkekurs off everyone with a verv in Skjenkegruppen or a group under it, and no longer
+    required by those groups: it is for people from outside Skjenke who stand in a bar."""
     course_id = await session.scalar(select(courses.c.id).where(courses.c.name == "Skjenkekurs"))
     if course_id is None:
         return 0
+    await session.execute(
+        delete(group_course_requirements).where(
+            group_course_requirements.c.course_id == course_id,
+            group_course_requirements.c.group_id.in_(tree),
+        )
+    )
     members = select(role_assignments.c.volunteer_id).where(role_assignments.c.group_id.in_(tree))
     result = await session.execute(
         delete(course_completions).where(
