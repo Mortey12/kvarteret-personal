@@ -294,6 +294,15 @@ async def _courses(session, plan, skjenke_id, semester, now) -> None:
     it. Everyone has it except the last member in each group (missing) and the one before
     (expired). Nobody here gets Skjenkekurs: that is for people from outside Skjenke who stand in
     a bar, and these are all in Skjenke."""
+    # The base seed makes Skjenkekurs a requirement for all of Skjenkegruppen; members don't need it.
+    skjenkekurs = await session.scalar(select(courses.c.id).where(courses.c.name == "Skjenkekurs"))
+    if skjenkekurs is not None:
+        await session.execute(
+            delete(group_course_requirements).where(
+                group_course_requirements.c.group_id == skjenke_id,
+                group_course_requirements.c.course_id == skjenkekurs,
+            )
+        )
     brannkurs = await session.scalar(select(courses.c.id).where(courses.c.name == "Brannvernkurs"))
     if brannkurs is not None:
         await session.execute(
